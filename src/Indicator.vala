@@ -120,13 +120,13 @@ public class DateTime.Indicator : Wingpanel.Indicator {
                     calendar.show_date_in_maya (((DateTime.ComponentRow) row).date);
                     close ();
                 } else if (component_row.source_selectable is E.SourceTaskList) {
-                    var appinfo = new DesktopAppInfo ("io.elementary.tasks.desktop");
+                    var appinfo = new DesktopAppInfo ("com.oculusdesktop.tasks.desktop");
                     try {
                         appinfo.launch (null, null);
                     } catch (Error e) {
                         var dialog = new Granite.MessageDialog.with_image_from_icon_name (
                             _("Unable To launch Tasks"),
-                            _("The program \"io.elementary.tasks\" may not be installed"),
+                            _("The program \"com.oculusdesktop.tasks\" may not be installed"),
                             "dialog-error"
                         );
                         dialog.show_error_details (e.message);

@@ -238,7 +238,7 @@ public class DateTime.Widgets.CalendarView : Gtk.Grid {
 
     // TODO: As far as maya supports it use the Dbus Activation feature to run the calendar-app.
     public void show_date_in_maya (GLib.DateTime date) {
-        var command = "io.elementary.calendar --show-day %s".printf (date.format ("%F"));
+        var command = "com.oculusdesktop.calendar --show-day %s".printf (date.format ("%F"));
 
         try {
             var appinfo = AppInfo.create_from_commandline (command, null, AppInfoCreateFlags.NONE);
@@ -246,7 +246,7 @@ public class DateTime.Widgets.CalendarView : Gtk.Grid {
         } catch (GLib.Error e) {
             var dialog = new Granite.MessageDialog.with_image_from_icon_name (
                 _("Unable To Launch Calendar"),
-                _("The program \"io.elementary.calendar\" may not be installed"),
+                _("The program \"com.oculusdesktop.calendar\" may not be installed"),
                 "dialog-error"
             );
             dialog.show_error_details (e.message);

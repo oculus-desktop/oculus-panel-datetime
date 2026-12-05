@@ -1,21 +1,21 @@
 project(
     'datetime',
     'vala', 'c',
-    version: '2.4.2',
+    version: '27.0',
     meson_version: '>= 0.58.0'
 )
 
 i18n = import('i18n')
 gnome = import('gnome')
 
-gettext_name = 'io.elementary.panel.' + meson.project_name()
+gettext_name = 'com.oculusdesktop.panel.' + meson.project_name()
 
 prefix = get_option('prefix')
 libdir = prefix / get_option('libdir')
 
 add_global_arguments('-DGETTEXT_PACKAGE="@0@"'.format(gettext_name), language:'c')
 add_project_arguments(['--vapidir', meson.current_source_dir() / 'vapi'], language: 'vala')
-add_project_arguments('-DG_LOG_DOMAIN="io.elementary.panel.datetime"', language:'c')
+add_project_arguments('-DG_LOG_DOMAIN="com.oculusdesktop.panel.datetime"', language:'c')
 
 gresource = gnome.compile_resources(
     'gresource',
