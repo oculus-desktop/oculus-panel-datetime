@@ -35,6 +35,16 @@
         <p>Part of Oculus Desktop 27.0.</p>
       </description>
     </release>
+
+    <release version="9.0.0" date="2026-12-09" urgency="medium">
+      <description>
+        <p>Minor updates:</p>
+        <ul>
+          <li>Updated translations</li>
+        </ul>
+      </description>
+    </release>
+
     <release version="2.4.2" date="2024-08-21" urgency="medium">
       <description>
         <p>Improvements:</p>
