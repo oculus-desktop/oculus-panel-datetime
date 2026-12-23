@@ -198,13 +198,13 @@ namespace DateTime.Widgets {
                 data_new.set (day_hash (new_date), day);
             }
 
-            /* Destroy the widgets that are no longer used */
+            /* Remove the widgets that are no longer used */
             while (i < old_dates.size) {
-                /* There are widgets remaining that are no longer used, destroy them */
+                /* There are widgets remaining that are no longer used, remove them */
                 var old_date = old_dates[i];
                 var old_day = data.get (day_hash (old_date));
 
-                old_day.destroy ();
+                remove (old_day);
                 i++;
             }
 
@@ -233,7 +233,7 @@ namespace DateTime.Widgets {
         public void update_weeks (GLib.DateTime date, int nr_of_weeks) {
             if (week_labels != null) {
                 foreach (unowned Gtk.Widget widget in week_labels) {
-                    widget.destroy ();
+                    remove (widget);
                 }
             }
 

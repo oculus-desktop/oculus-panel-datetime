@@ -120,7 +120,7 @@ public class DateTime.Widgets.GridDay : Granite.Bin {
     public void remove_component_dot (string component_uid) {
         var dot = component_dots[component_uid];
         if (dot != null) {
-            dot.destroy ();
+            event_box.remove (dot);
             component_dots.unset (component_uid);
         }
     }
