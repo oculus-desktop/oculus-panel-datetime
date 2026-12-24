@@ -282,7 +282,9 @@ public class Weather.WeatherService : Object {
         city = fixed ?? world.find_nearest_city (lat, lon);
         latitude = lat;
         longitude = lon;
-        in_nws_area = city != null && city.get_country () in NWS_COUNTRIES;
+        // A town picked from Settings' US Census list has coordinates but belongs to no country here
+        var country = city == null ? null : city.get_country ();
+        in_nws_area = country == null ? fixed != null : country in NWS_COUNTRIES;
     }
 
     /**
