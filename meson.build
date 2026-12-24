@@ -120,6 +120,26 @@ shared_module(
     install_dir : wingpanel_indicatorsdir,
 )
 
+# The radar in a window of its own, so that it is an app in the Dock and not part of the panel
+executable(
+    'com.oculusdesktop.weather.radar',
+    config_file,
+    'src/Radar/Application.vala',
+    'src/Weather/Http.vala',
+    'src/Weather/RadarView.vala',
+    dependencies: [
+        dependency('glib-2.0'),
+        dependency('gobject-2.0'),
+        dependency('gio-2.0'),
+        dependency('granite-7', version: '>=7.7.0'),
+        dependency('gtk4'),
+        dependency('libsoup-3.0'),
+        gee_dep,
+        math_dep,
+    ],
+    install: true,
+)
+
 weather_test = executable(
     'weather-test',
     weather_model_sources,

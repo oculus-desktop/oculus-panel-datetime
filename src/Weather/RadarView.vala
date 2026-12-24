@@ -7,8 +7,10 @@
  * pixel for pixel. Nothing is requested unless this widget is on screen.
  */
 public class Weather.RadarView : Gtk.Box {
-    private const int WIDTH = 340;
+    // The size in the popover, and the smallest it is drawn at
+    private const int WIDTH = 328;
     private const int HEIGHT = 300;
+    private const string CACHE_ID = "com.oculusdesktop.weather";
     private const int TILE_SIZE = 256;
     private const double ORIGIN = 20037508.342789244;
     private const int MIN_ZOOM = 5;
@@ -20,6 +22,8 @@ public class Weather.RadarView : Gtk.Box {
 
     private class Tile {
         public Gdk.Pixbuf pixbuf;
+        // Made the first time the tile is drawn in dark style
+        public Gdk.Pixbuf? dark = null;
         public double x;
         public double y;
     }
@@ -29,7 +33,17 @@ public class Weather.RadarView : Gtk.Box {
         public DateTime time;
     }
 
+    /** The user asked for the radar in a window of its own */
+    public signal void expand_requested ();
+
+    /** Fills a window instead of sitting in the popover */
+    public bool in_window { get; construct; default = false; }
+
     private Gtk.DrawingArea area;
+    // The size of the pictures on hand, which lags behind the widget while it is being resized
+    private int map_width = 0;
+    private int map_height = 0;
+    private uint resize_timer = 0;
     private Gtk.Label time_label;
     private Gtk.Button play_button;
     private Gee.ArrayList<Tile> tiles = new Gee.ArrayList<Tile> ();
@@ -45,20 +59,27 @@ public class Weather.RadarView : Gtk.Box {
     private int64 loaded_at = 0;
     private int64 failed_at = 0;
 
+    public RadarView (bool in_window = false) {
+        Object (in_window: in_window);
+    }
+
     construct {
         orientation = Gtk.Orientation.VERTICAL;
         spacing = 6;
-        margin_start = margin_end = 6;
-        margin_bottom = 6;
+        margin_start = margin_end = in_window ? 12 : 6;
+        margin_bottom = in_window ? 12 : 6;
 
         area = new Gtk.DrawingArea () {
             content_width = WIDTH,
             content_height = HEIGHT,
-            halign = Gtk.Align.CENTER,
+            halign = in_window ? Gtk.Align.FILL : Gtk.Align.CENTER,
+            hexpand = in_window,
+            vexpand = in_window,
             overflow = Gtk.Overflow.HIDDEN
         };
         area.add_css_class (Granite.CssClass.CARD);
         area.set_draw_func (draw);
+        area.resize.connect (on_resize);
 
         play_button = new Gtk.Button.from_icon_name ("media-playback-pause-symbolic") {
             tooltip_text = _("Pause")
@@ -84,11 +105,26 @@ public class Weather.RadarView : Gtk.Box {
             xalign = 0
         };
 
+        play_button.add_css_class (Granite.STYLE_CLASS_FLAT);
+
+        var zoom_box = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 0);
+        zoom_box.add_css_class ("linked");
+        zoom_box.append (out_button);
+        zoom_box.append (in_button);
+
         var controls = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 6);
         controls.append (play_button);
         controls.append (time_label);
-        controls.append (out_button);
-        controls.append (in_button);
+        controls.append (zoom_box);
+
+        if (!in_window) {
+            var expand_button = new Gtk.Button.from_icon_name ("view-fullscreen-symbolic") {
+                tooltip_text = _("Open in a window")
+            };
+            expand_button.add_css_class (Granite.STYLE_CLASS_FLAT);
+            expand_button.clicked.connect (() => expand_requested ());
+            controls.append (expand_button);
+        }
 
         var credit = new Gtk.Label ("NOAA/NWS · USGS") {
             xalign = 0
@@ -100,6 +136,8 @@ public class Weather.RadarView : Gtk.Box {
         append (controls);
         append (credit);
 
+        Gtk.Settings.get_default ().notify["gtk-interface-color-scheme"].connect (() => area.queue_draw ());
+
         map.connect (start);
         unmap.connect (stop);
     }
@@ -109,6 +147,10 @@ public class Weather.RadarView : Gtk.Box {
             this.latitude = latitude;
             this.longitude = longitude;
             discard ();
+            if (get_mapped ()) {
+                failed_at = 0;
+                start ();
+            }
         }
     }
 
@@ -131,6 +173,28 @@ public class Weather.RadarView : Gtk.Box {
         area.queue_draw ();
     }
 
+    // Fetches once a resize has settled, not at every step of the drag
+    private void on_resize (int width, int height) {
+        if (map_width == 0 || (width == map_width && height == map_height)) {
+            return;
+        }
+
+        if (resize_timer != 0) {
+            Source.remove (resize_timer);
+        }
+
+        resize_timer = Timeout.add (400, () => {
+            resize_timer = 0;
+            cancellable.cancel ();
+            frames.clear ();
+            current = 0;
+            loaded_at = 0;
+            failed_at = 0;
+            start ();
+            return Source.REMOVE;
+        });
+    }
+
     private void start () {
         if (timer == 0) {
             timer = Timeout.add (500, tick);
@@ -149,6 +213,11 @@ public class Weather.RadarView : Gtk.Box {
         if (timer != 0) {
             Source.remove (timer);
             timer = 0;
+        }
+
+        if (resize_timer != 0) {
+            Source.remove (resize_timer);
+            resize_timer = 0;
         }
     }
 
@@ -193,19 +262,21 @@ public class Weather.RadarView : Gtk.Box {
     }
 
     private async void load (Cancellable current_load) {
+        var width = area.get_width () > 0 ? area.get_width () : WIDTH;
+        var height = area.get_height () > 0 ? area.get_height () : HEIGHT;
         var size = (double) TILE_SIZE * (1 << zoom);
         var radians = latitude * Math.PI / 180.0;
-        var left = Math.floor ((longitude + 180.0) / 360.0 * size - WIDTH / 2.0);
+        var left = Math.floor ((longitude + 180.0) / 360.0 * size - width / 2.0);
         var top = Math.floor (
-            (1.0 - Math.log (Math.tan (radians) + 1.0 / Math.cos (radians)) / Math.PI) / 2.0 * size - HEIGHT / 2.0
+            (1.0 - Math.log (Math.tan (radians) + 1.0 / Math.cos (radians)) / Math.PI) / 2.0 * size - height / 2.0
         );
 
         time_label.label = _("Loading…");
 
         try {
             var new_tiles = new Gee.ArrayList<Tile> ();
-            for (int y = (int) Math.floor (top / TILE_SIZE); y * TILE_SIZE < top + HEIGHT; y++) {
-                for (int x = (int) Math.floor (left / TILE_SIZE); x * TILE_SIZE < left + WIDTH; x++) {
+            for (int y = (int) Math.floor (top / TILE_SIZE); y * TILE_SIZE < top + height; y++) {
+                for (int x = (int) Math.floor (left / TILE_SIZE); x * TILE_SIZE < left + width; x++) {
                     var wrapped = (x + (1 << zoom)) % (1 << zoom);
                     new_tiles.add (new Tile () {
                         pixbuf = yield load_tile (wrapped, y, current_load),
@@ -220,13 +291,15 @@ public class Weather.RadarView : Gtk.Box {
             }
 
             tiles = new_tiles;
+            map_width = width;
+            map_height = height;
             area.queue_draw ();
 
             var resolution = 2 * ORIGIN / size;
             var bbox = "%s,%s,%s,%s".printf (
                 Http.number (left * resolution - ORIGIN),
-                Http.number (ORIGIN - (top + HEIGHT) * resolution),
-                Http.number ((left + WIDTH) * resolution - ORIGIN),
+                Http.number (ORIGIN - (top + height) * resolution),
+                Http.number ((left + width) * resolution - ORIGIN),
                 Http.number (ORIGIN - top * resolution)
             );
             var area_name = region (latitude, longitude);
@@ -238,7 +311,7 @@ public class Weather.RadarView : Gtk.Box {
             var new_frames = new Gee.ArrayList<Frame> ();
             foreach (unowned var stamp in frame_times (capabilities)) {
                 var url = "%s&request=GetMap&layers=%s_bref_qcd&styles=&crs=EPSG:3857&bbox=%s&width=%d&height=%d".printf (
-                    service, area_name, bbox, WIDTH, HEIGHT
+                    service, area_name, bbox, width, height
                 );
                 var bytes = yield Http.get_bytes (
                     url + "&format=image/png&transparent=true&time=" + stamp, current_load
@@ -314,7 +387,7 @@ public class Weather.RadarView : Gtk.Box {
 
     private async Gdk.Pixbuf load_tile (int x, int y, Cancellable current_load) throws Error {
         var file = File.new_build_filename (
-            Environment.get_user_cache_dir (), WeatherService.APP_ID, "tiles", "%d-%d-%d.jpg".printf (zoom, x, y)
+            Environment.get_user_cache_dir (), CACHE_ID, "tiles", "%d-%d-%d.jpg".printf (zoom, x, y)
         );
 
         if (file.query_exists ()) {
@@ -341,9 +414,42 @@ public class Weather.RadarView : Gtk.Box {
         return pixbuf;
     }
 
+    /**
+     * The USGS map only comes light. This flips how light each pixel is and keeps its hue, so
+     * water stays blue and roads red, then lifts black to the grey of a dark window.
+     */
+    private static Gdk.Pixbuf darken (Gdk.Pixbuf source) {
+        var result = source.copy ();
+        unowned uint8[] pixels = result.get_pixels ();
+        var channels = result.n_channels;
+
+        for (int y = 0; y < result.height; y++) {
+            var offset = y * result.rowstride;
+            for (int x = 0; x < result.width; x++, offset += channels) {
+                int red = pixels[offset];
+                int green = pixels[offset + 1];
+                int blue = pixels[offset + 2];
+                var flip = 255 - int.max (red, int.max (green, blue)) - int.min (red, int.min (green, blue));
+
+                pixels[offset] = (uint8) (34 + (red + flip) * 3 / 4);
+                pixels[offset + 1] = (uint8) (34 + (green + flip) * 3 / 4);
+                pixels[offset + 2] = (uint8) (34 + (blue + flip) * 3 / 4);
+            }
+        }
+
+        return result;
+    }
+
     private void draw (Gtk.DrawingArea widget, Cairo.Context context, int width, int height) {
+        context.translate ((width - map_width) / 2, (height - map_height) / 2);
+
+        var dark = Gtk.Settings.get_default ().gtk_interface_color_scheme == Gtk.InterfaceColorScheme.DARK;
         foreach (var tile in tiles) {
-            Gdk.cairo_set_source_pixbuf (context, tile.pixbuf, tile.x, tile.y);
+            if (dark && tile.dark == null) {
+                tile.dark = darken (tile.pixbuf);
+            }
+
+            Gdk.cairo_set_source_pixbuf (context, dark ? tile.dark : tile.pixbuf, tile.x, tile.y);
             context.paint ();
         }
 
@@ -354,7 +460,7 @@ public class Weather.RadarView : Gtk.Box {
 
         if (tiles.size > 0) {
             // The place the map is centred on
-            context.arc (WIDTH / 2.0, HEIGHT / 2.0, 5, 0, 2 * Math.PI);
+            context.arc (map_width / 2.0, map_height / 2.0, 5, 0, 2 * Math.PI);
             context.set_source_rgb (1, 1, 1);
             context.fill_preserve ();
             context.set_source_rgb (0.05, 0.2, 0.55);

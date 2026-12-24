@@ -26,3 +26,12 @@ i18n.merge_file(
     install: true,
     install_dir: get_option('datadir') / 'applications'
 )
+
+i18n.merge_file(
+    input: 'com.oculusdesktop.weather.radar.desktop.in',
+    output: 'com.oculusdesktop.weather.radar.desktop',
+    po_dir: meson.project_source_root() / 'po' / 'extra',
+    type: 'desktop',
+    install: true,
+    install_dir: get_option('datadir') / 'applications'
+)

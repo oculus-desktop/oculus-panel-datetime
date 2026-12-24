@@ -15,3 +15,4 @@ src/Weather/RadarView.vala
 src/Weather/Units.vala
 src/Weather/NwsProvider.vala
 src/Weather/GWeatherProvider.vala
+src/Radar/Application.vala

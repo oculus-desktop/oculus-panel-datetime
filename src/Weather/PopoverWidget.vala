@@ -44,11 +44,9 @@ public class Weather.PopoverWidget : Gtk.Box {
     }
 
     construct {
-        content = new Gtk.Box (Gtk.Orientation.VERTICAL, 12) {
-            margin_start = 12,
-            margin_end = 12,
-            margin_top = 12,
-            margin_bottom = 6
+        // Sections pad themselves, so the separators between them reach the edges
+        content = new Gtk.Box (Gtk.Orientation.VERTICAL, 0) {
+            margin_top = 6
         };
 
         scrolled = new Gtk.ScrolledWindow () {
@@ -68,17 +66,19 @@ public class Weather.PopoverWidget : Gtk.Box {
 
         var main_page = new Gtk.Box (Gtk.Orientation.VERTICAL, 0);
         main_page.append (scrolled);
-        main_page.append (new Gtk.Separator (Gtk.Orientation.HORIZONTAL) {
-            margin_top = 3,
-            margin_bottom = 3
-        });
+        main_page.append (separator ());
         main_page.append (radar_item);
         main_page.append (settings_item);
 
         radar_page = new Gtk.Box (Gtk.Orientation.VERTICAL, 3);
-        var back_item = new PageButton (_("Back to Forecast"));
-        back_item.clicked.connect (() => stack.visible_child_name = "main");
-        radar_page.append (back_item);
+        var back_button = new Gtk.Button.with_label (_("Forecast")) {
+            halign = Gtk.Align.START,
+            margin_start = 6,
+            margin_top = 6
+        };
+        back_button.add_css_class ("back-button");
+        back_button.clicked.connect (() => stack.visible_child_name = "main");
+        radar_page.append (back_button);
 
         stack = new Gtk.Stack () {
             vhomogeneous = false,
@@ -103,11 +103,32 @@ public class Weather.PopoverWidget : Gtk.Box {
 
         if (radar == null) {
             radar = new RadarView ();
+            radar.expand_requested.connect (open_radar_window);
             radar_page.append (radar);
         }
 
         radar.set_position (service.latitude, service.longitude);
         stack.visible_child_name = "radar";
+    }
+
+    private void open_radar_window () {
+        var command = "com.oculusdesktop.weather.radar %s %s %s".printf (
+            Http.number (service.latitude, "%.4f"),
+            Http.number (service.longitude, "%.4f"),
+            Shell.quote (service.report == null ? "" : service.report.place)
+        );
+
+        try {
+            // Through a launch context, so that the window may take focus
+            var app = AppInfo.create_from_commandline (
+                command.replace ("%", "%%"), _("Weather Radar"), AppInfoCreateFlags.SUPPORTS_STARTUP_NOTIFICATION
+            );
+            app.launch (null, get_display ().get_app_launch_context ());
+        } catch (Error e) {
+            warning ("Could not open the radar window: %s", e.message);
+        }
+
+        close_requested ();
     }
 
     private void open_uri (string uri) {
@@ -146,25 +167,41 @@ public class Weather.PopoverWidget : Gtk.Box {
         }
 
         if (!service.has_current ()) {
-            content.append (dim_label (_("Weather is not available right now")));
+            content.append (section (dim_label (_("Weather is not available right now"))));
             return;
         }
 
         var report = service.report;
-        content.append (current_widget (report));
-        content.append (details_widget (report));
+        content.append (section (current_widget (report)));
+        content.append (section (details_widget (report)));
 
         if (report.hours.size > 0) {
-            content.append (hours_widget (report));
+            content.append (separator ());
+            content.append (section (hours_widget (report)));
         }
 
         if (report.days.size > 0) {
-            content.append (days_widget (report));
+            content.append (separator ());
+            content.append (section (days_widget (report)));
         }
 
         var credit = dim_label (report.attribution);
         credit.add_css_class (Granite.CssClass.SMALL);
-        content.append (credit);
+        content.append (section (credit));
+    }
+
+    private static Gtk.Widget section (Gtk.Widget widget) {
+        widget.margin_start = widget.margin_end = 12;
+        widget.margin_top = widget.margin_bottom = 6;
+
+        return widget;
+    }
+
+    private static Gtk.Separator separator () {
+        return new Gtk.Separator (Gtk.Orientation.HORIZONTAL) {
+            margin_top = 3,
+            margin_bottom = 3
+        };
     }
 
     private static Gtk.Label dim_label (string text) {
@@ -181,25 +218,38 @@ public class Weather.PopoverWidget : Gtk.Box {
     private Gtk.Widget alert_widget (Alert alert) {
         var key = notifier.key_for (alert);
 
+        // Neither header label wraps: a collapsed expander would reserve room for lines it never uses
         var title = new Gtk.Label (alert.event) {
-            wrap = true,
-            max_width_chars = 32,
+            ellipsize = Pango.EllipsizeMode.END,
+            max_width_chars = 30,
             xalign = 0
         };
         title.add_css_class (Granite.STYLE_CLASS_H4_LABEL);
 
-        var header = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 6);
-        header.append (new Gtk.Image.from_icon_name (alert.icon_name ()));
-        header.append (title);
-        header.add_css_class (alert.severity == "Extreme" || alert.severity == "Severe" ? "error" : "warning");
+        var icon = new Gtk.Image.from_icon_name (alert.icon_name ()) {
+            pixel_size = 24,
+            valign = Gtk.Align.CENTER
+        };
+        icon.add_css_class (alert.severity == "Extreme" || alert.severity == "Severe"
+            ? Granite.CssClass.ERROR : Granite.CssClass.WARNING);
 
-        string[] parts = {};
+        var header = new Gtk.Grid () {
+            column_spacing = 9,
+            margin_start = 6
+        };
+        header.attach (icon, 0, 0, 1, 2);
+        header.attach (title, 1, 0);
+
         var until = alert.ends ?? alert.expires;
         if (until != null) {
             var local = until.to_local ();
-            parts += _("Until %s").printf ("%s %s".printf (local.format ("%a"), time_text (local)));
+            var subtitle = dim_label (_("Until %s").printf ("%s %s".printf (local.format ("%a"), time_text (local))));
+            subtitle.wrap = false;
+            subtitle.add_css_class (Granite.CssClass.SMALL);
+            header.attach (subtitle, 1, 1);
         }
 
+        string[] parts = {};
         if (alert.area != "") {
             parts += alert.area;
         }
@@ -217,15 +267,16 @@ public class Weather.PopoverWidget : Gtk.Box {
 
         var body = new Gtk.Label (string.joinv ("\n\n", parts)) {
             wrap = true,
-            max_width_chars = 40,
+            max_width_chars = 36,
             xalign = 0,
-            margin_top = 6,
+            margin_top = 9,
             selectable = true
         };
 
         var expander = new Gtk.Expander (null) {
             label_widget = header,
-            child = body
+            child = body,
+            margin_start = margin_end = margin_top = margin_bottom = 9
         };
         expander.expanded = key in open_alerts;
         expander.notify["expanded"].connect (() => {
@@ -236,49 +287,48 @@ public class Weather.PopoverWidget : Gtk.Box {
             }
         });
 
-        return expander;
+        var card = new Gtk.Box (Gtk.Orientation.VERTICAL, 0);
+        card.add_css_class (Granite.CssClass.CARD);
+        card.add_css_class ("rounded");
+        card.append (expander);
+
+        return section (card);
     }
 
+    // The icon and temperature lead, the place names what they belong to
     private Gtk.Widget current_widget (Report report) {
-        var place = new Gtk.Label (report.place) {
-            xalign = 0,
-            wrap = true,
-            max_width_chars = 22,
-            hexpand = true
-        };
-        place.add_css_class (Granite.STYLE_CLASS_H3_LABEL);
-
-        var summary = new Gtk.Label (report.current.summary) {
-            xalign = 0,
-            wrap = true,
-            max_width_chars = 24
-        };
-
         var icon = new Gtk.Image.from_icon_name (report.current.icon) {
-            pixel_size = 32
+            pixel_size = 48
         };
 
         var temperature = new Gtk.Label (service.units.temperature (report.current.temperature));
         temperature.add_css_class (Granite.STYLE_CLASS_H1_LABEL);
 
+        var place = new Gtk.Label (report.place) {
+            xalign = 0,
+            wrap = true,
+            max_width_chars = 18,
+            valign = Gtk.Align.END
+        };
+        place.add_css_class (Granite.STYLE_CLASS_H3_LABEL);
+
+        var summary = dim_label (report.current.summary);
+        summary.max_width_chars = 22;
+        summary.valign = Gtk.Align.START;
+
         var grid = new Gtk.Grid () {
             column_spacing = 12
         };
-        grid.attach (place, 0, 0);
-        grid.attach (summary, 0, 1);
-        grid.attach (icon, 1, 0, 1, 2);
+        grid.attach (icon, 0, 0, 1, 2);
+        grid.attach (place, 1, 0);
+        grid.attach (summary, 1, 1);
         grid.attach (temperature, 2, 0, 1, 2);
+        place.hexpand = true;
 
         return grid;
     }
 
     private Gtk.Widget details_widget (Report report) {
-        var grid = new Gtk.Grid () {
-            column_spacing = 12,
-            row_spacing = 3
-        };
-        var row = 0;
-
         var wind = service.units.wind (report.current.wind);
         if (report.current.wind_direction != "" && !report.current.wind.is_nan ()) {
             wind = "%s %s".printf (wind, report.current.wind_direction);
@@ -286,15 +336,28 @@ public class Weather.PopoverWidget : Gtk.Box {
 
         string[,] details = {
             { _("Feels like"), service.units.temperature (report.current.feels_like) },
-            { _("Wind"), wind },
-            { _("Humidity"), report.current.humidity.is_nan () ? "–" : "%d%%".printf ((int) Math.round (report.current.humidity)) },
             { _("Sunrise"), report.sunrise == null ? "–" : time_text (report.sunrise) },
-            { _("Sunset"), report.sunset == null ? "–" : time_text (report.sunset) }
+            { _("Wind"), wind },
+            { _("Sunset"), report.sunset == null ? "–" : time_text (report.sunset) },
+            { _("Humidity"), report.current.humidity.is_nan () ? "–" : "%d%%".printf ((int) Math.round (report.current.humidity)) }
         };
 
-        for (row = 0; row < details.length[0]; row++) {
-            grid.attach (dim_label (details[row, 0]), 0, row);
-            grid.attach (new Gtk.Label (details[row, 1]) { xalign = 0 }, 1, row);
+        // Two label and value pairs to a row
+        var grid = new Gtk.Grid () {
+            column_spacing = 6,
+            row_spacing = 3
+        };
+
+        for (int i = 0; i < details.length[0]; i++) {
+            var name = dim_label (details[i, 0]);
+            name.margin_start = i % 2 == 0 ? 0 : 12;
+            var value = new Gtk.Label (details[i, 1]) {
+                xalign = 1,
+                hexpand = true
+            };
+
+            grid.attach (name, (i % 2) * 2, i / 2);
+            grid.attach (value, (i % 2) * 2 + 1, i / 2);
         }
 
         return grid;
