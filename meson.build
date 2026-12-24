@@ -76,6 +76,58 @@ shared_module(
     install_dir : wingpanel_indicatorsdir,
 )
 
+gee_dep = dependency('gee-0.8')
+json_dep = dependency('json-glib-1.0')
+math_dep = meson.get_compiler('c').find_library('m', required: false)
+
+# Weather is a second indicator with its own popover, loaded from the same directory
+weather_model_sources = files(
+    'src/Weather/Alerts.vala',
+    'src/Weather/AlertTracker.vala',
+    'src/Weather/Model.vala',
+    'src/Weather/NwsParser.vala',
+    'src/Weather/Units.vala',
+)
+
+shared_module(
+    'weather',
+    config_file,
+    weather_model_sources,
+    'src/Weather/GWeatherProvider.vala',
+    'src/Weather/Http.vala',
+    'src/Weather/Indicator.vala',
+    'src/Weather/Notifier.vala',
+    'src/Weather/NwsProvider.vala',
+    'src/Weather/PanelWidget.vala',
+    'src/Weather/PopoverWidget.vala',
+    'src/Weather/RadarView.vala',
+    'src/Weather/WeatherService.vala',
+    dependencies: [
+        dependency('glib-2.0'),
+        dependency('gobject-2.0'),
+        dependency('gio-2.0'),
+        dependency('granite-7', version: '>=7.7.0'),
+        dependency('gtk4'),
+        dependency('gweather4'),
+        dependency('libgeoclue-2.0'),
+        dependency('libsoup-3.0'),
+        gee_dep,
+        json_dep,
+        math_dep,
+        wingpanel_dep,
+    ],
+    install: true,
+    install_dir : wingpanel_indicatorsdir,
+)
+
+weather_test = executable(
+    'weather-test',
+    weather_model_sources,
+    'tests/WeatherTest.vala',
+    dependencies: [dependency('glib-2.0'), dependency('gio-2.0'), gee_dep, json_dep, math_dep],
+)
+test('weather', weather_test, env: ['SAMPLES=' + meson.current_source_dir() / 'tests' / 'samples'])
+
 subdir('data')
 subdir('po')
 

@@ -1,0 +1,29 @@
+{
+ "features": [
+  {
+   "properties": {
+    "stationIdentifier": "KOKC"
+   }
+  },
+  {
+   "properties": {
+    "stationIdentifier": "KPWA"
+   }
+  },
+  {
+   "properties": {
+    "stationIdentifier": "KTIK"
+   }
+  },
+  {
+   "properties": {
+    "stationIdentifier": "KOUN"
+   }
+  },
+  {
+   "properties": {
+    "stationIdentifier": "KGOK"
+   }
+  }
+ ]
+}

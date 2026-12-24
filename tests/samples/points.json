@@ -1,0 +1,112 @@
+{
+ "@context": [
+  "https://geojson.org/geojson-ld/geojson-context.jsonld",
+  {
+   "@version": "1.1",
+   "wx": "https://api.weather.gov/ontology#",
+   "s": "https://schema.org/",
+   "geo": "http://www.opengis.net/ont/geosparql#",
+   "unit": "http://codes.wmo.int/common/unit/",
+   "@vocab": "https://api.weather.gov/ontology#",
+   "geometry": {
+    "@id": "s:GeoCoordinates",
+    "@type": "geo:wktLiteral"
+   },
+   "city": "s:addressLocality",
+   "state": "s:addressRegion",
+   "distance": {
+    "@id": "s:Distance",
+    "@type": "s:QuantitativeValue"
+   },
+   "bearing": {
+    "@type": "s:QuantitativeValue"
+   },
+   "value": {
+    "@id": "s:value"
+   },
+   "unitCode": {
+    "@id": "s:unitCode",
+    "@type": "@id"
+   },
+   "forecastOffice": {
+    "@type": "@id"
+   },
+   "forecastGridData": {
+    "@type": "@id"
+   },
+   "publicZone": {
+    "@type": "@id"
+   },
+   "county": {
+    "@type": "@id"
+   }
+  }
+ ],
+ "id": "https://api.weather.gov/points/35.47,-97.52",
+ "type": "Feature",
+ "geometry": {
+  "type": "Point",
+  "coordinates": [
+   -97.52,
+   35.47
+  ]
+ },
+ "properties": {
+  "@id": "https://api.weather.gov/points/35.47,-97.52",
+  "@type": "wx:Point",
+  "cwa": "OUN",
+  "type": "land",
+  "forecastOffice": "https://api.weather.gov/offices/OUN",
+  "gridId": "OUN",
+  "gridX": 97,
+  "gridY": 94,
+  "forecast": "https://api.weather.gov/gridpoints/OUN/97,94/forecast",
+  "forecastHourly": "https://api.weather.gov/gridpoints/OUN/97,94/forecast/hourly",
+  "forecastGridData": "https://api.weather.gov/gridpoints/OUN/97,94",
+  "observationStations": "https://api.weather.gov/gridpoints/OUN/97,94/stations",
+  "relativeLocation": {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -97.5136565,
+     35.4670795
+    ]
+   },
+   "properties": {
+    "city": "Oklahoma City",
+    "state": "OK",
+    "distance": {
+     "unitCode": "wmoUnit:m",
+     "value": 0
+    },
+    "bearing": {
+     "unitCode": "wmoUnit:degree_(angle)",
+     "value": 0
+    }
+   }
+  },
+  "forecastZone": "https://api.weather.gov/zones/forecast/OKZ025",
+  "county": "https://api.weather.gov/zones/county/OKC109",
+  "fireWeatherZone": "https://api.weather.gov/zones/fire/OKZ025",
+  "timeZone": "America/Chicago",
+  "radarStation": "KTLX",
+  "astronomicalData": {
+   "sunrise": "2026-12-23T07:36:23-06:00",
+   "sunset": "2026-12-23T17:22:09-06:00",
+   "transit": "2026-12-23T12:29:16-06:00",
+   "civilTwilightBegin": "2026-12-23T07:08:08-06:00",
+   "civilTwilightEnd": "2026-12-23T17:50:24-06:00",
+   "nauticalTwilightBegin": "2026-12-23T06:36:15-06:00",
+   "nauticalTwilightEnd": "2026-12-23T18:22:17-06:00",
+   "astronomicalTwilightBegin": "2026-12-23T06:05:11-06:00",
+   "astronomicalTwilightEnd": "2026-12-23T18:53:21-06:00"
+  },
+  "nwr": {
+   "transmitter": "WXK85",
+   "sameCode": "040109",
+   "areaBroadcast": "https://api.weather.gov/radio/WXK85/broadcast",
+   "pointBroadcast": "https://api.weather.gov/points/35.47,-97.52/radio"
+  }
+ }
+}

@@ -7,3 +7,11 @@ src/Widgets/calendar/Grid.vala
 src/Widgets/calendar/GridDay.vala
 src/Widgets/calendar/Util.vala
 src/Services/TimeManager.vala
+src/Weather/Indicator.vala
+src/Weather/Notifier.vala
+src/Weather/PanelWidget.vala
+src/Weather/PopoverWidget.vala
+src/Weather/RadarView.vala
+src/Weather/Units.vala
+src/Weather/NwsProvider.vala
+src/Weather/GWeatherProvider.vala

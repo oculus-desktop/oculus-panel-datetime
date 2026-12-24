@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema path="/com/oculusdesktop/panel/weather/" id="com.oculusdesktop.panel.weather">
+    <key type="b" name="enabled">
+      <default>true</default>
+      <summary>Show the weather in the panel</summary>
+      <description>When off, nothing about weather is requested.</description>
+    </key>
+    <key type="b" name="alert-notifications">
+      <default>true</default>
+      <summary>Notify about critical weather alerts</summary>
+      <description>Tornado, severe thunderstorm, flash flood and other critical warnings. United States only.</description>
+    </key>
+    <key type="mv" name="location">
+      <default>nothing</default>
+      <summary>Chosen place</summary>
+      <description>A serialized GWeather location. Empty follows Location Services.</description>
+    </key>
+  </schema>
+</schemalist>

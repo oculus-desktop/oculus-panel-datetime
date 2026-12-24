@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=Weather
+Comment=Weather and severe weather alerts in the panel
+Exec=/usr/bin/true
+Icon=weather-storm-symbolic
+Terminal=false
+Type=Application
+NoDisplay=true
+X-GNOME-UsesNotifications=true
