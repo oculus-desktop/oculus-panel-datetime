@@ -175,7 +175,8 @@ public class Weather.WeatherService : Object {
         enabled = settings.get_boolean ("enabled");
 
         var chosen = chosen_city ();
-        if (!enabled || (chosen == null && !(yield locate ()))) {
+        var services_off = location_services != null && !location_services.get_boolean ("enabled");
+        if (!enabled || (chosen == null && services_off)) {
             // Nowhere to ask about, so no warning can be in force for "here"
             apply_alerts (new Gee.ArrayList<Alert> ());
             changed ();
@@ -186,13 +187,25 @@ public class Weather.WeatherService : Object {
             double lat, lon;
             chosen.get_coords (out lat, out lon);
             use_position (lat, lon, chosen);
+            position_changed ();
+        } else if (geoclue != null) {
+            use_position (geoclue.location.latitude, geoclue.location.longitude, null);
+            position_changed ();
+        } else {
+            // What was announced stays up until we know where this is
+            changed ();
+            locate.begin ();
         }
+    }
 
+    private void position_changed () {
         // Warnings only exist for the NWS area: take down any from a place left behind
         if (!in_nws_area) {
             apply_alerts (new Gee.ArrayList<Alert> ());
         }
 
+        forecast_attempt = 0;
+        alerts_attempt = 0;
         changed ();
         refresh ();
     }
@@ -205,35 +218,51 @@ public class Weather.WeatherService : Object {
         return stored == null || world == null ? null : world.deserialize (stored);
     }
 
-    private async bool locate () {
-        if (location_services != null && !location_services.get_boolean ("enabled")) {
-            return false;
+    /**
+     * Asks for a city-level position first, which every source can answer, and then for a finer one.
+     * The finer request may never be answered, so nothing waits for it.
+     */
+    private async void locate () {
+        if (geoclue_starting) {
+            return;
         }
 
-        if (geoclue == null) {
-            if (geoclue_starting) {
-                return false;
-            }
-
-            geoclue_starting = true;
-            try {
-                // Neighbourhood: warnings cover areas small enough that a city centre can miss one
-                geoclue = yield new GClue.Simple (APP_ID, GClue.AccuracyLevel.NEIGHBORHOOD, null);
-                geoclue.notify["location"].connect (on_moved);
-            } catch (Error e) {
-                warning ("Could not get the location: %s", e.message);
-                return false;
-            } finally {
-                geoclue_starting = false;
-            }
+        geoclue_starting = true;
+        GClue.Simple coarse;
+        try {
+            coarse = yield new GClue.Simple (APP_ID, GClue.AccuracyLevel.CITY, null);
+        } catch (Error e) {
+            warning ("Could not get the location: %s", e.message);
+            geoclue_starting = false;
+            return;
         }
 
-        use_position (geoclue.location.latitude, geoclue.location.longitude, null);
-        return true;
+        geoclue_starting = false;
+        follow (coarse);
+        refine.begin (coarse);
+    }
+
+    // Warnings cover areas small enough that a city centre can miss one
+    private async void refine (GClue.Simple coarse) {
+        try {
+            var fine = yield new GClue.Simple (APP_ID, GClue.AccuracyLevel.NEIGHBORHOOD, null);
+            if (geoclue == coarse) {
+                follow (fine);
+            }
+        } catch (Error e) {
+            debug ("No finer location: %s", e.message);
+        }
+    }
+
+    private void follow (GClue.Simple source) {
+        geoclue = source;
+        source.notify["location"].connect (on_moved);
+        on_moved ();
     }
 
     private void on_moved () {
-        if (!enabled || chosen_city () != null || geoclue == null) {
+        if (!enabled || chosen_city () != null || geoclue == null
+            || (location_services != null && !location_services.get_boolean ("enabled"))) {
             return;
         }
 
@@ -245,9 +274,7 @@ public class Weather.WeatherService : Object {
         }
 
         use_position (lat, lon, null);
-        forecast_attempt = 0;
-        alerts_attempt = 0;
-        refresh ();
+        position_changed ();
     }
 
     private void use_position (double lat, double lon, GWeather.Location? fixed) {
