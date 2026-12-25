@@ -332,16 +332,38 @@ namespace DateTime.Widgets {
             debug (@"Received $(objects.length()) modified component(s) for source '%s'", source.dup_display_name ());
             var updated_components = new Gee.ArrayList<ECal.Component> ((Gee.EqualDataFunc<ECal.Component>?) Util.calcomponent_equal_func);
 
-            objects.foreach ((comp) => {
+            // The stored instances are copies: generate them again from what the object is now
+            foreach (unowned ICal.Component comp in objects) {
                 unowned string uid = comp.get_uid ();
-                var components = source_components.get (source).get (uid);
-                updated_components.add_all (components);
-                foreach (var component in components) {
-                    debug_component (source, component);
-                }
-            });
+                var id = new ECal.Component.from_icalcomponent (comp.clone ()).get_id ();
+                components_removed (source, remove_instances (source, uid, id.get_rid ()));
+
+                var changed = new SList<ICal.Component> ();
+                changed.append (comp.clone ());
+                on_objects_added (source, client, changed);
+                updated_components.add_all (source_components.get (source).get (uid));
+            }
 
             components_updated (source, updated_components.read_only_view);
+        }
+
+        /* Forgets one instance of an object, or all of them when rid is null */
+        private Gee.Collection<ECal.Component> remove_instances (E.Source source, string uid, string? rid) {
+            var components = source_components.get (source);
+            var removed = new Gee.ArrayList<ECal.Component> ((Gee.EqualDataFunc<ECal.Component>?) Util.calcomponent_equal_func);
+
+            foreach (var component in components.get (uid)) {
+                if (rid == null || component.get_id ().get_rid () == rid) {
+                    debug_component (source, component);
+                    removed.add (component);
+                }
+            }
+
+            foreach (var component in removed) {
+                components.remove (uid, component);
+            }
+
+            return removed;
         }
 
 #if E_CAL_2_0
@@ -350,7 +372,6 @@ namespace DateTime.Widgets {
         private void on_objects_removed (E.Source source, ECal.Client client, SList<weak ECal.ComponentId?> cids) {
 #endif
             debug (@"Received $(cids.length()) removed component(s) for source '%s'", source.dup_display_name ());
-            var components = source_components.get (source);
             var removed_components = new Gee.ArrayList<ECal.Component> ((Gee.EqualDataFunc<ECal.Component>?) Util.calcomponent_equal_func);
 
             cids.foreach ((cid) => {
@@ -358,11 +379,7 @@ namespace DateTime.Widgets {
                     return;
                 }
 
-                var comps = components.get (cid.get_uid ());
-                foreach (ECal.Component component in comps) {
-                    removed_components.add (component);
-                    debug_component (source, component);
-                }
+                removed_components.add_all (remove_instances (source, cid.get_uid (), cid.get_rid ()));
             });
 
             components_removed (source, removed_components.read_only_view);

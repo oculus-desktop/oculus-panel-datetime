@@ -42,7 +42,7 @@ public class Util.DateRange : Object, Gee.Traversable<GLib.DateTime>, Gee.Iterab
     }
 
     public bool equals (DateRange other) {
-        return (first_dt == other.first_dt && last_dt == other.last_dt);
+        return first_dt.equal (other.first_dt) && last_dt.equal (other.last_dt);
     }
 
     public Gee.Iterator<GLib.DateTime> iterator () {
@@ -60,7 +60,7 @@ public class Util.DateRange : Object, Gee.Traversable<GLib.DateTime>, Gee.Iterab
     }
 
     /* Returns true if 'a' and 'b' are the same GLib.DateTime */
-    private bool datetime_equal_func (GLib.DateTime a, GLib.DateTime b) {
+    private static bool datetime_equal_func (GLib.DateTime a, GLib.DateTime b) {
         return a.equal (b);
     }
 }

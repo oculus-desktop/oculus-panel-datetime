@@ -43,20 +43,23 @@ private void test_tornado_once () {
     int announced, withdrawn;
 
     run (tracker, { warning }, out announced, out withdrawn);
-    assert (announced == 1);
+    assert_cmpint (announced, CompareOperator.EQ, 1);
     run (tracker, { warning }, out announced, out withdrawn);
-    assert (announced == 0 && withdrawn == 0);
+    assert_cmpint (announced, CompareOperator.EQ, 0);
+    assert_cmpint (withdrawn, CompareOperator.EQ, 0);
 
     // An update of the same warning does not repeat it
     var update = alert ("b", "Tornado Warning", "Extreme", "Immediate", "/O.CON.KOUN.TO.W.0001.x-y/");
     run (tracker, { update }, out announced, out withdrawn);
-    assert (announced == 0 && withdrawn == 0);
+    assert_cmpint (announced, CompareOperator.EQ, 0);
+    assert_cmpint (withdrawn, CompareOperator.EQ, 0);
 
     // Cancelled: taken down
     var cancel = alert ("c", "Tornado Warning", "Extreme", "Immediate", "/O.CAN.KOUN.TO.W.0001.x-y/");
     cancel.sent = new DateTime.utc (2026, 1, 1, 12, 30, 0);
     run (tracker, { cancel }, out announced, out withdrawn);
-    assert (announced == 0 && withdrawn == 1);
+    assert_cmpint (announced, CompareOperator.EQ, 0);
+    assert_cmpint (withdrawn, CompareOperator.EQ, 1);
 }
 
 private void test_quiet () {
@@ -73,7 +76,7 @@ private void test_quiet () {
     over.expires = new DateTime.utc (2026, 1, 1, 12, 30, 0);
 
     run (tracker, { watch, test, exercise, over }, out announced, out withdrawn);
-    assert (announced == 0);
+    assert_cmpint (announced, CompareOperator.EQ, 0);
 }
 
 private void test_escalation_and_references () {
@@ -81,17 +84,18 @@ private void test_escalation_and_references () {
     int announced, withdrawn;
 
     run (tracker, { alert ("1", "Flood", "Severe", "Immediate") }, out announced, out withdrawn);
-    assert (announced == 1);
+    assert_cmpint (announced, CompareOperator.EQ, 1);
 
     var update = alert ("2", "Flood", "Severe", "Immediate");
     update.references = { "1" };
     run (tracker, { update }, out announced, out withdrawn);
-    assert (announced == 0 && withdrawn == 0);
+    assert_cmpint (announced, CompareOperator.EQ, 0);
+    assert_cmpint (withdrawn, CompareOperator.EQ, 0);
 
     var worse = alert ("3", "Flood", "Extreme", "Immediate");
     worse.references = { "2" };
     run (tracker, { worse }, out announced, out withdrawn);
-    assert (announced == 1);
+    assert_cmpint (announced, CompareOperator.EQ, 1);
 }
 
 private void test_persisted () {
@@ -100,22 +104,26 @@ private void test_persisted () {
     var warning = alert ("a", "Tornado Warning", "Extreme", "Immediate", "/O.NEW.KOUN.TO.W.0002.x-y/");
 
     run (new Weather.AlertTracker (path), { warning }, out announced, out withdrawn);
-    assert (announced == 1);
+    assert_cmpint (announced, CompareOperator.EQ, 1);
     run (new Weather.AlertTracker (path), { warning }, out announced, out withdrawn);
-    assert (announced == 0);
+    assert_cmpint (announced, CompareOperator.EQ, 0);
     FileUtils.remove (path);
 }
 
 private void test_units () {
     var us = Weather.Units.resolve ("en_US.UTF-8", "default", "default");
-    assert (us.temperature (0) == "32°" && us.speed == "mph");
+    assert_cmpstr (us.temperature (0), CompareOperator.EQ, "32°");
+    assert_cmpstr (us.speed, CompareOperator.EQ, "mph");
     var de = Weather.Units.resolve ("de_DE.UTF-8", "default", "default");
-    assert (de.temperature (0) == "0°" && de.speed == "kph");
+    assert_cmpstr (de.temperature (0), CompareOperator.EQ, "0°");
+    assert_cmpstr (de.speed, CompareOperator.EQ, "kph");
     var gb = Weather.Units.resolve ("en_GB.UTF-8", "default", "default");
-    assert (!gb.fahrenheit && gb.speed == "mph");
+    assert_false (gb.fahrenheit);
+    assert_cmpstr (gb.speed, CompareOperator.EQ, "mph");
     var chosen = Weather.Units.resolve ("en_US.UTF-8", "centigrade", "ms");
-    assert (!chosen.fahrenheit && chosen.speed == "ms");
-    assert (de.temperature (-0.2) == "0°");
+    assert_false (chosen.fahrenheit);
+    assert_cmpstr (chosen.speed, CompareOperator.EQ, "ms");
+    assert_cmpstr (de.temperature (-0.2), CompareOperator.EQ, "0°");
 }
 
 private string sample (string name) {
@@ -132,24 +140,34 @@ private string sample (string name) {
 private void test_samples () {
     try {
         var point = Weather.NwsParser.parse_point (sample ("points.json"));
-        assert (point.city == "Oklahoma City, OK" && point.sunrise != null);
-        assert (Weather.NwsParser.parse_stations (sample ("stations.json")).length == 3);
+        assert_cmpstr (point.city, CompareOperator.EQ, "Oklahoma City, OK");
+        assert_nonnull (point.sunrise);
+        assert_cmpint (Weather.NwsParser.parse_stations (sample ("stations.json")).length, CompareOperator.EQ, 3);
 
         var then = new DateTime.from_iso8601 ("2026-12-23T22:30:00-06:00", null);
         var hours = Weather.NwsParser.parse_hourly (sample ("hourly.json"), then);
-        assert (hours.size == 24 && hours[0].temperature == -3 && hours[0].wind == 13);
-        assert (hours[0].icon == "weather-clear-night-symbolic");
+        assert_cmpint (hours.size, CompareOperator.EQ, 24);
+        assert_cmpfloat (hours[0].temperature, CompareOperator.EQ, -3);
+        assert_cmpfloat (hours[0].wind, CompareOperator.EQ, 13);
+        assert_cmpstr (hours[0].icon, CompareOperator.EQ, "weather-clear-night-symbolic");
 
         var days = Weather.NwsParser.parse_daily (sample ("forecast.json"));
-        assert (days.size >= 7 && days[0].high.is_nan () && days[0].low == -6);
-        assert (!days[1].high.is_nan () && !days[1].low.is_nan ());
+        assert_cmpint (days.size, CompareOperator.GE, 7);
+        assert_true (days[0].high.is_nan ());
+        assert_cmpfloat (days[0].low, CompareOperator.EQ, -6);
+        assert_false (days[1].high.is_nan ());
+        assert_false (days[1].low.is_nan ());
 
         var current = Weather.NwsParser.parse_observation (sample ("obs.json"), then);
-        assert (current != null && current.temperature == -4 && current.humidity.is_nan ());
+        assert_nonnull (current);
+        assert_cmpfloat (current.temperature, CompareOperator.EQ, -4);
+        assert_true (current.humidity.is_nan ());
 
         var alerts = Weather.NwsParser.parse_alerts (sample ("alerts.json"));
-        assert (alerts.size == 1 && alerts[0].vtec_key == "KCHS.FF.W.0025" && alerts[0].is_critical ());
-        assert (alerts[0].references.length == 1);
+        assert_cmpint (alerts.size, CompareOperator.EQ, 1);
+        assert_cmpstr (alerts[0].vtec_key, CompareOperator.EQ, "KCHS.FF.W.0025");
+        assert_true (alerts[0].is_critical ());
+        assert_cmpint (alerts[0].references.length, CompareOperator.EQ, 1);
     } catch (Error e) {
         error (e.message);
     }

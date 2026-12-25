@@ -122,6 +122,11 @@ public class DateTime.Indicator : Wingpanel.Indicator {
                 } else if (component_row.source_selectable is E.SourceTaskList) {
                     var appinfo = new DesktopAppInfo ("com.oculusdesktop.tasks.desktop");
                     try {
+                        // There is no app info at all when Tasks is not installed
+                        if (appinfo == null) {
+                            throw new IOError.NOT_FOUND ("com.oculusdesktop.tasks.desktop was not found");
+                        }
+
                         appinfo.launch (null, null);
                     } catch (Error e) {
                         var dialog = new Granite.MessageDialog.with_image_from_icon_name (

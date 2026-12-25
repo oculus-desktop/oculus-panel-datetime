@@ -303,7 +303,9 @@ public class Weather.RadarView : Gtk.Box {
                 Http.number (ORIGIN - top * resolution)
             );
             var area_name = region (latitude, longitude);
-            var service = "https://opengeo.ncep.noaa.gov/geoserver/%s/%s_bref_qcd/ows?service=WMS&version=1.3.0".printf (
+            // The override is for testing against a stand-in server
+            var service = "%s/%s/%s_bref_qcd/ows?service=WMS&version=1.3.0".printf (
+                Environment.get_variable ("OCULUS_WEATHER_RADAR_URL") ?? "https://opengeo.ncep.noaa.gov/geoserver",
                 area_name, area_name
             );
 
@@ -399,7 +401,11 @@ public class Weather.RadarView : Gtk.Box {
         }
 
         var bytes = yield Http.get_bytes (
-            "https://basemap.nationalmap.gov/arcgis/rest/services/USGSTopo/MapServer/tile/%d/%d/%d".printf (zoom, y, x),
+            "%s/tile/%d/%d/%d".printf (
+                Environment.get_variable ("OCULUS_WEATHER_MAP_URL")
+                    ?? "https://basemap.nationalmap.gov/arcgis/rest/services/USGSTopo/MapServer",
+                zoom, y, x
+            ),
             current_load
         );
         var pixbuf = new Gdk.Pixbuf.from_stream (new MemoryInputStream.from_bytes (bytes));

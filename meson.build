@@ -46,10 +46,7 @@ config_file = configure_file(
     configuration: config_data
 )
 
-shared_module(
-    meson.project_name(),
-    gresource,
-    config_file,
+datetime_sources = files(
     'src/DateIterator.vala',
     'src/DateRange.vala',
     'src/Indicator.vala',
@@ -61,17 +58,25 @@ shared_module(
     'src/Widgets/calendar/GridDay.vala',
     'src/Widgets/calendar/Util.vala',
     'src/Services/TimeManager.vala',
-    dependencies: [
-        dependency('glib-2.0'),
-        dependency('gobject-2.0'),
-        dependency('granite-7', version: '>=7.7.0'),
-        dependency('gtk4'),
-        libecal_dep,
-        dependency('libedataserver-1.2'),
-        dependency('libadwaita-1'),
-        libical_dep,
-        wingpanel_dep,
-    ],
+)
+datetime_deps = [
+    dependency('glib-2.0'),
+    dependency('gobject-2.0'),
+    dependency('granite-7', version: '>=7.7.0'),
+    dependency('gtk4'),
+    libecal_dep,
+    dependency('libedataserver-1.2'),
+    dependency('libadwaita-1'),
+    libical_dep,
+    wingpanel_dep,
+]
+
+shared_module(
+    meson.project_name(),
+    gresource,
+    config_file,
+    datetime_sources,
+    dependencies: datetime_deps,
     install: true,
     install_dir : wingpanel_indicatorsdir,
 )
@@ -89,10 +94,7 @@ weather_model_sources = files(
     'src/Weather/Units.vala',
 )
 
-shared_module(
-    'weather',
-    config_file,
-    weather_model_sources,
+weather_ui_sources = files(
     'src/Weather/GWeatherProvider.vala',
     'src/Weather/Http.vala',
     'src/Weather/Indicator.vala',
@@ -102,26 +104,34 @@ shared_module(
     'src/Weather/PopoverWidget.vala',
     'src/Weather/RadarView.vala',
     'src/Weather/WeatherService.vala',
-    dependencies: [
-        dependency('glib-2.0'),
-        dependency('gobject-2.0'),
-        dependency('gio-2.0'),
-        dependency('granite-7', version: '>=7.7.0'),
-        dependency('gtk4'),
-        dependency('gweather4'),
-        dependency('libgeoclue-2.0'),
-        dependency('libsoup-3.0'),
-        gee_dep,
-        json_dep,
-        math_dep,
-        wingpanel_dep,
-    ],
+)
+weather_deps = [
+    dependency('glib-2.0'),
+    dependency('gobject-2.0'),
+    dependency('gio-2.0'),
+    dependency('granite-7', version: '>=7.7.0'),
+    dependency('gtk4'),
+    dependency('gweather4'),
+    dependency('libgeoclue-2.0'),
+    dependency('libsoup-3.0'),
+    gee_dep,
+    json_dep,
+    math_dep,
+    wingpanel_dep,
+]
+
+shared_module(
+    'weather',
+    config_file,
+    weather_model_sources,
+    weather_ui_sources,
+    dependencies: weather_deps,
     install: true,
     install_dir : wingpanel_indicatorsdir,
 )
 
 # The radar in a window of its own, so that it is an app in the Dock and not part of the panel
-executable(
+radar_app = executable(
     'com.oculusdesktop.weather.radar',
     config_file,
     'src/Radar/Application.vala',
@@ -145,9 +155,11 @@ weather_test = executable(
     weather_model_sources,
     'tests/WeatherTest.vala',
     dependencies: [dependency('glib-2.0'), dependency('gio-2.0'), gee_dep, json_dep, math_dep],
+    build_by_default: false,
 )
 test('weather', weather_test, env: ['SAMPLES=' + meson.current_source_dir() / 'tests' / 'samples'])
 
+subdir('tests')
 subdir('data')
 subdir('po')
 
