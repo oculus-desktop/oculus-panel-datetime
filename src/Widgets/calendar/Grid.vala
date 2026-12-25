@@ -80,31 +80,24 @@ namespace DateTime.Widgets {
             tasks_model.components_removed.connect (remove_component_dots);
         }
 
+        /* Every day the component covers gets a dot, as the list of a day has it */
         private void add_component_dots (E.Source source, Gee.Collection<ECal.Component> components) {
             foreach (var component in components) {
-                unowned ICal.Component ical = component.get_icalcomponent ();
-
-                var start_time = ical.get_dtstart ().as_timet ();
-                var date_time = new GLib.DateTime.from_unix_utc (start_time);
-                var date_hash = day_hash (date_time);
-
-                if (data.has_key (date_hash)) {
-                    data[date_hash].add_component_dot (source, ical);
+                foreach (var day in data.values) {
+                    if (Util.calcomp_is_on_day (component, day.date)) {
+                        day.add_component_dot (source, component.get_icalcomponent ());
+                    }
                 }
             }
         }
 
         private void remove_component_dots (E.Source source, Gee.Collection<ECal.Component> components) {
             foreach (var component in components) {
-                unowned ICal.Component ical = component.get_icalcomponent ();
-
-                var start_time = ical.get_dtstart ().as_timet ();
-                var date_time = new GLib.DateTime.from_unix_utc (start_time);
-                var date_hash = day_hash (date_time);
-
-                if (data.has_key (date_hash)) {
-                    var component_uid = ical.get_uid ();
-                    data[date_hash].remove_component_dot (component_uid);
+                unowned string uid = component.get_icalcomponent ().get_uid ();
+                foreach (var day in data.values) {
+                    if (Util.calcomp_is_on_day (component, day.date)) {
+                        day.remove_component_dot (uid);
+                    }
                 }
             }
         }

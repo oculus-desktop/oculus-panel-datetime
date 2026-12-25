@@ -212,6 +212,11 @@ namespace DateTime.Widgets {
             debug (@"Date ranges: ($data_range_first <= $month_start < $month_end <= $data_range_last)");
         }
 
+        /* The grid's last day is included: the range ends where the day after it begins */
+        private time_t range_end () {
+            return (time_t) data_range.last_dt.add_days (1).to_unix ();
+        }
+
         private void load_source (E.Source source) {
             /* create empty source-component map */
             var components = new Gee.TreeMultiMap<string, ECal.Component> (
@@ -221,7 +226,7 @@ namespace DateTime.Widgets {
             source_components.set (source, components);
             /* query client view */
             var iso_first = ECal.isodate_from_time_t ((time_t)data_range.first_dt.to_unix ());
-            var iso_last = ECal.isodate_from_time_t ((time_t)data_range.last_dt.add_days (1).to_unix ());
+            var iso_last = ECal.isodate_from_time_t (range_end ());
 
             var query = @"(occur-in-time-range? (make-time \"$iso_first\") (make-time \"$iso_last\"))";
             if (source_type == ECal.ClientSourceType.TASKS) {
@@ -240,6 +245,10 @@ namespace DateTime.Widgets {
             debug ("Getting client-view for source '%s'", source.dup_display_name ());
             client.get_view.begin (query, null, (obj, results) => {
                 var view = on_client_view_received (results, source, client);
+                if (view == null) {
+                    return;
+                }
+
                 view.objects_added.connect ((objects) => on_objects_added (source, client, objects));
                 view.objects_removed.connect ((objects) => on_objects_removed (source, client, objects));
                 view.objects_modified.connect ((objects) => on_objects_modified (source, client, objects));
@@ -285,12 +294,11 @@ namespace DateTime.Widgets {
             load_all_sources ();
         }
 
-        private ECal.ClientView on_client_view_received (AsyncResult results, E.Source source, ECal.Client client) {
-            ECal.ClientView view;
+        private ECal.ClientView? on_client_view_received (AsyncResult results, E.Source source, ECal.Client client) {
+            ECal.ClientView? view = null;
             try {
                 debug ("Received client-view for source '%s'", source.dup_display_name ());
-                bool status = client.get_view.end (results, out view);
-                assert (status == true);
+                client.get_view.end (results, out view);
             } catch (Error e) {
                 critical ("Error loading client-view from source '%s': %s", source.dup_display_name (), e.message);
             }
@@ -309,10 +317,10 @@ namespace DateTime.Widgets {
             objects.foreach ((comp) => {
                 unowned string uid = comp.get_uid ();
 #if E_CAL_2_0
-                client.generate_instances_for_object_sync (comp, (time_t) data_range.first_dt.to_unix (), (time_t) data_range.last_dt.to_unix (), null, (comp, start, end) => {
+                client.generate_instances_for_object_sync (comp, (time_t) data_range.first_dt.to_unix (), range_end (), null, (comp, start, end) => {
                     var component = new ECal.Component.from_icalcomponent (comp);
 #else
-                client.generate_instances_for_object_sync (comp, (time_t) data_range.first_dt.to_unix (), (time_t) data_range.last_dt.to_unix (), (component, start, end) => {
+                client.generate_instances_for_object_sync (comp, (time_t) data_range.first_dt.to_unix (), range_end (), (component, start, end) => {
 #endif
                     debug_component (source, component);
                     components.set (uid, component);

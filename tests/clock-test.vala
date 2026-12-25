@@ -498,6 +498,55 @@ private static void months_can_be_turned () {
     indicator.closed ();
 }
 
+// The cell of a day in the grid of this month, whether or not the day is of this month
+private static DateTime.Widgets.GridDay cell_this_month (GLib.DateTime date) {
+    var grids = all (popover, typeof (DateTime.Widgets.Grid));
+    for (int g = 0; g < grids.length; g++) {
+        var grid = (DateTime.Widgets.Grid) grids[g];
+        if (grid.grid_range.first_dt.add_days (10).get_month () != today.get_month ()) {
+            continue;
+        }
+
+        var days = all (grid, typeof (DateTime.Widgets.GridDay));
+        for (int i = 0; i < days.length; i++) {
+            var day = (DateTime.Widgets.GridDay) days[i];
+            if (day.date.format ("%F") == date.format ("%F")) {
+                return day;
+            }
+        }
+    }
+
+    error ("%s is not shown", date.format ("%F"));
+}
+
+private static uint dots_this_month (GLib.DateTime date) {
+    return all (cell_this_month (date), typeof (Gtk.Image)).length;
+}
+
+private static void the_grid_marks_every_day_an_event_covers () throws Error {
+    indicator.opened ();
+    var model = DateTime.Widgets.CalendarModel.get_default (ECal.ClientSourceType.EVENTS);
+    var last = model.data_range.last_dt;
+    var before = dots_this_month (last);
+    // A repeating event: its instances are worked out for the days the grid shows
+    var uid = create (events, "BEGIN:VEVENT\r\nSUMMARY:Late show\r\nDTSTART:%s\r\nDTEND:%s\r\nRRULE:FREQ=DAILY;COUNT=2\r\nEND:VEVENT\r\n"
+        .printf (stamp (last.add_days (-1), 20), stamp (last.add_days (-1), 21)));
+    wait_for (() => dots_this_month (last) == before + 1, "the dot on the last day of the grid");
+    events.remove_object_sync (uid, null, ECal.ObjModType.ALL, ECal.OperationFlags.NONE);
+    wait_for (() => dots_this_month (last) == before, "its dot to go");
+
+    // Two days that are not today, both in the grid
+    var first = today.add_days (today.get_day_of_month () > 14 ? -10 : 8);
+    var second = first.add_days (1);
+    uid = create (events, "BEGIN:VEVENT\r\nSUMMARY:Trip\r\nDTSTART:%s\r\nDTEND:%s\r\nEND:VEVENT\r\n".printf (
+        stamp (first, 12), stamp (second, 12)));
+    wait_for (() => dots_this_month (first) == 1 && dots_this_month (second) == 1, "a dot on both days");
+    assert_cmpuint (dots_this_month (second.add_days (1)), CompareOperator.EQ, 0);
+    events.remove_object_sync (uid, null, ECal.ObjModType.ALL, ECal.OperationFlags.NONE);
+    wait_for (() => dots_this_month (first) == 0 && dots_this_month (second) == 0, "both dots to go");
+    indicator.closed ();
+}
+
 private static void days_are_counted () {
     var first = new GLib.DateTime.local (2026, 2, 27, 0, 0, 0);
     var range = new Util.DateRange (first, first.add_days (2));
@@ -514,6 +563,13 @@ private static void days_are_counted () {
     var visited = 0;
     assert_false (range.foreach ((date) => ++visited < 2));
     assert_cmpint (visited, CompareOperator.EQ, 2);
+
+    var days = "";
+    new Util.DateIterator (range).foreach ((date) => {
+        days += date.format ("%d;");
+        return true;
+    });
+    assert_cmpstr (days, CompareOperator.EQ, "27;28;01;");
 
     assert_cmpstr (Util.strip_time (new GLib.DateTime.local (2026, 3, 4, 17, 45, 9)).format ("%F %T"),
                    CompareOperator.EQ, "2026-03-04 00:00:00");
@@ -705,6 +761,13 @@ public static int main (string[] args) {
     });
     Test.add_func ("/clock/calendar/apps", rows_and_days_open_the_apps);
     Test.add_func ("/clock/calendar/months", months_can_be_turned);
+    Test.add_data_func ("/clock/calendar/grid", () => {
+        try {
+            the_grid_marks_every_day_an_event_covers ();
+        } catch (Error e) {
+            error ("%s", e.message);
+        }
+    });
     var result = Test.run ();
 
     return result;

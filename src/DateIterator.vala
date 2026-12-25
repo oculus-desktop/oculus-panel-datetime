@@ -47,7 +47,7 @@ public class Util.DateIterator : Object, Gee.Traversable<GLib.DateTime>, Gee.Ite
     public bool @foreach (Gee.ForallFunc<GLib.DateTime> f) {
         var element = range.first_dt;
 
-        while (element.compare (range.last_dt) < 0) {
+        while (element.compare (range.last_dt) <= 0) {
             if (f (element) == false) {
                 return false;
             }
