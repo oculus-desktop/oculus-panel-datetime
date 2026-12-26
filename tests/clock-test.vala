@@ -542,6 +542,8 @@ private static void months_can_be_turned () {
 
     now.clicked ();
     wait_for (() => title.label == month.format ("%OB, %Y"), "this month again");
+    // The list fills only once the month's load is in, which the check after closing must not overtake
+    wait_for (() => rows ().length == 4, "today's list again: " + agenda ());
     settle (500);
     assert_true (day_cell (today).has_css_class (Granite.CssClass.ACCENT));
 
