@@ -316,8 +316,7 @@ private static void calendar_up (void* fixture) {
 
     FileUtils.unlink (home + "/calendar.log");
     FileUtils.unlink (home + "/uri.log");
-    var opening = !popover_open;
-    if (opening) {
+    if (!popover_open) {
         indicator.opened ();
         popover_open = true;
     }
@@ -325,11 +324,6 @@ private static void calendar_up (void* fixture) {
     wait_for (() => dots (today) == 3, "the dots");
     choose_day (today);
     wait_for (() => rows ().length == 4, "today's list: %s".printf (agenda ()));
-    // Opening asks the store several times over, and the first answer already shows. An event added and removed
-    // before the last one is in keeps its dot
-    if (opening) {
-        settle (1000);
-    }
     calendar_is_up = true;
 }
 
@@ -440,6 +434,21 @@ private static void changes_in_the_store_appear () throws Error {
     wait_for (() => dots (other) == 0, "the dot to go");
     choose_day (today);
     wait_for (() => rows ().length == 4, "today again");
+}
+
+private static void removals_during_a_reload_are_seen () throws Error {
+    var other = today.get_day_of_month () > 14 ? today.add_days (-7) : today.add_days (7);
+    var uid = add_event (event ("Cancelled", other, 8, 9));
+    choose_day (other);
+    wait_for (() => dots (other) == 1 && rows ().length == 1, "its dot and row");
+
+    // Gone from the store, and the month asked for again before the panel has heard of it
+    events.remove_object_sync (uid, null, ECal.ObjModType.ALL, ECal.OperationFlags.NONE);
+    DateTime.Widgets.CalendarModel.get_default (ECal.ClientSourceType.EVENTS).change_month (0);
+    wait_for (() => dots (other) == 0, "its dot to go");
+    wait_for (() => rows ().length == 0, "its row to go: " + agenda ());
+    assert_cmpuint (dots (today), CompareOperator.EQ, 3);
+    choose_day (today);
 }
 
 private static void a_new_calendar_is_picked_up () throws Error {
@@ -807,6 +816,13 @@ public static int main (string[] args) {
     calendar.add (new TestCase ("changes", calendar_up, (fixture) => {
         try {
             changes_in_the_store_appear ();
+        } catch (Error e) {
+            error ("%s", e.message);
+        }
+    }, calendar_down));
+    calendar.add (new TestCase ("reload", calendar_up, (fixture) => {
+        try {
+            removals_during_a_reload_are_seen ();
         } catch (Error e) {
             error ("%s", e.message);
         }

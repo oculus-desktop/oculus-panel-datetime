@@ -41,6 +41,8 @@ namespace DateTime.Widgets {
         public signal void components_added (E.Source source, Gee.Collection<ECal.Component> components);
         public signal void components_updated (E.Source source, Gee.Collection<ECal.Component> components);
         public signal void components_removed (E.Source source, Gee.Collection<ECal.Component> components);
+        /* A source's view has handed over all there is in the range: whatever else was shown is gone */
+        public signal void source_loaded (E.Source source);
 
         private E.SourceRegistry registry { get; private set; }
         private HashTable<string, ECal.Client> source_client;
@@ -142,25 +144,36 @@ namespace DateTime.Widgets {
             /* Already out of the model, so do nothing */
             unowned string uid = source.get_uid ();
 
-            if (!source_view.contains (uid)) {
+            if (!source_client.contains (uid)) {
                 return;
             }
 
-            var current_view = source_view.get (uid);
+            stop_view (uid);
+            lock (source_client) {
+                source_client.remove (uid);
+            }
+
+            // Not there yet when the source goes before its first load
+            var loaded = source_components.get (source);
+            if (loaded != null) {
+                components_removed (source, loaded.get_values ().read_only_view);
+                source_components.remove (source);
+            }
+        }
+
+        private void stop_view (string uid) {
+            var view = source_view.get (uid);
+            if (view == null) {
+                return;
+            }
+
             try {
-                current_view.stop ();
+                view.stop ();
             } catch (Error e) {
                 warning (e.message);
             }
 
             source_view.remove (uid);
-            lock (source_client) {
-                source_client.remove (uid);
-            }
-
-            var components = source_components.get (source).get_values ().read_only_view;
-            components_removed (source, components);
-            source_components.remove (source);
         }
 
         public void change_month (int relative) {
@@ -218,6 +231,9 @@ namespace DateTime.Widgets {
         }
 
         private void load_source (E.Source source) {
+            // The view of the range asked for before is of no more use
+            stop_view (source.get_uid ());
+
             /* create empty source-component map */
             var components = new Gee.TreeMultiMap<string, ECal.Component> (
                 (GLib.CompareDataFunc<ECal.Component>?) GLib.strcmp,
@@ -245,13 +261,16 @@ namespace DateTime.Widgets {
             debug ("Getting client-view for source '%s'", source.dup_display_name ());
             client.get_view.begin (query, null, (obj, results) => {
                 var view = on_client_view_received (results, source, client);
-                if (view == null) {
+                // Nor is this one if a later load, or the source's removal, overtook it: replies come in any order
+                if (view == null || source_components.get (source) != components) {
                     return;
                 }
 
                 view.objects_added.connect ((objects) => on_objects_added (source, client, objects));
                 view.objects_removed.connect ((objects) => on_objects_removed (source, client, objects));
                 view.objects_modified.connect ((objects) => on_objects_modified (source, client, objects));
+                // Its error is left out: null on success, which the binding would refuse
+                view.complete.connect (() => source_loaded (source));
                 try {
                     view.start ();
                 } catch (Error e) {

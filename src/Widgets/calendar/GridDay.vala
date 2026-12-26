@@ -32,6 +32,8 @@ public class DateTime.Widgets.GridDay : Granite.Bin {
     private static Gtk.CssProvider provider;
 
     private Gee.HashMap<string, Gtk.Widget> component_dots;
+    // The source of each dot, by the component's uid
+    private Gee.HashMap<string, string> dot_sources;
     private Gtk.Box event_box;
     private Gtk.Label label;
     private bool valid_grab = false;
@@ -87,6 +89,7 @@ public class DateTime.Widgets.GridDay : Granite.Bin {
         }, null);
 
         component_dots = new Gee.HashMap<string, Gtk.Widget> ();
+        dot_sources = new Gee.HashMap<string, string> ();
     }
 
     public void add_component_dot (E.Source source, ICal.Component ical) {
@@ -112,6 +115,7 @@ public class DateTime.Widgets.GridDay : Granite.Bin {
             Util.set_component_calendar_color (source_selectable, event_dot);
 
             component_dots[component_uid] = event_dot;
+            dot_sources[component_uid] = source.uid;
 
             event_box.append (event_dot);
         }
@@ -122,6 +126,21 @@ public class DateTime.Widgets.GridDay : Granite.Bin {
         if (dot != null) {
             event_box.remove (dot);
             component_dots.unset (component_uid);
+            dot_sources.unset (component_uid);
+        }
+    }
+
+    /* Drops the dots of a source's components that are not among those on this day */
+    public void keep_component_dots (string source_uid, Gee.Set<string> component_uids) {
+        var stale = new Gee.ArrayList<string> ();
+        foreach (var entry in dot_sources.entries) {
+            if (entry.value == source_uid && !(entry.key in component_uids)) {
+                stale.add (entry.key);
+            }
+        }
+
+        foreach (var uid in stale) {
+            remove_component_dot (uid);
         }
     }
 

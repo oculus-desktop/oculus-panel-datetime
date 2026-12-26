@@ -78,6 +78,9 @@ namespace DateTime.Widgets {
 
             events_model.components_removed.connect (remove_component_dots);
             tasks_model.components_removed.connect (remove_component_dots);
+
+            events_model.source_loaded.connect (refresh_source_dots);
+            tasks_model.source_loaded.connect (refresh_source_dots);
         }
 
         /* Every day the component covers gets a dot, as the list of a day has it */
@@ -100,6 +103,28 @@ namespace DateTime.Widgets {
                     }
                 }
             }
+        }
+
+        /* A reload says nothing of what was removed meanwhile: drop the dots of its days that nothing backs */
+        private void refresh_source_dots (Widgets.CalendarModel model, E.Source source) {
+            var components = model.source_components.get (source).get_values ();
+            foreach (var day in data.values) {
+                if (day.date.compare (model.data_range.first_dt) < 0 || day.date.compare (model.data_range.last_dt) > 0) {
+                    continue;
+                }
+
+                var uids = new Gee.HashSet<string> ();
+                foreach (var component in components) {
+                    if (Util.calcomp_is_on_day (component, day.date)) {
+                        uids.add (component.get_icalcomponent ().get_uid ());
+                    }
+                }
+
+                day.keep_component_dots (source.uid, uids);
+            }
+
+            // A day that was full may have room now
+            add_component_dots (source, components);
         }
 
         private void on_day_focus_in (GridDay day) {

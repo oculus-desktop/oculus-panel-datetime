@@ -212,6 +212,10 @@ public class DateTime.Indicator : Wingpanel.Indicator {
         update_components_idle_source = GLib.Idle.add (update_components);
     }
 
+    private void update_loaded_source (E.Source source) {
+        idle_update_components ();
+    }
+
     private bool update_components () {
         component_listbox.remove_all ();
 
@@ -272,6 +276,9 @@ public class DateTime.Indicator : Wingpanel.Indicator {
         events_model.components_removed.connect (update_components_model);
         tasks_model.components_removed.connect (update_components_model);
 
+        events_model.source_loaded.connect (update_loaded_source);
+        tasks_model.source_loaded.connect (update_loaded_source);
+
         calendar.refresh ();
     }
 
@@ -287,6 +294,9 @@ public class DateTime.Indicator : Wingpanel.Indicator {
 
         events_model.components_removed.disconnect (update_components_model);
         tasks_model.components_removed.disconnect (update_components_model);
+
+        events_model.source_loaded.disconnect (update_loaded_source);
+        tasks_model.source_loaded.disconnect (update_loaded_source);
     }
 }
 
