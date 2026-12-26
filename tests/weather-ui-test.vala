@@ -344,11 +344,21 @@ private static void report_up (void* fixture) {
     new Settings ("com.oculusdesktop.panel.weather").reset ("enabled");
     desktop.presence (0);
     choose (36.15, -95.99);
-    // A case before may have left a report without warnings: waking up asks again
-    if (panel.tooltip_text != "Tornado Warning") {
-        desktop.sleeping (false);
-    }
-    wait_for (() => indicator.visible && "Tornado Warning" == panel.tooltip_text, "the report");
+    // A case before may have left a report without warnings: waking up asks again. A wake-up while its last request is
+    // still in flight is ignored, so keep waking until the warning shows
+    int64 woken = 0;
+    wait_for (() => {
+        if (indicator.visible && "Tornado Warning" == panel.tooltip_text) {
+            return true;
+        }
+
+        if (get_monotonic_time () - woken > TimeSpan.SECOND) {
+            woken = get_monotonic_time ();
+            desktop.sleeping (false);
+        }
+
+        return false;
+    }, "the report");
     var units = new Settings ("org.gnome.GWeather4");
     units.set_string ("temperature-unit", "centigrade");
     units.set_string ("speed-unit", "kph");
