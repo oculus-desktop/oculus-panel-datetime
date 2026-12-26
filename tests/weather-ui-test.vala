@@ -498,6 +498,18 @@ private static void the_radar_plays_over_the_map () {
     indicator.closed ();
 }
 
+private static void the_radar_loads_right_after_boot () {
+    var now = 30 * TimeSpan.SECOND;
+    assert_true (Weather.RadarView.is_due (now, 0, 0));
+    // What was loaded or failed just now still waits
+    assert_false (Weather.RadarView.is_due (now, now - TimeSpan.SECOND, 0));
+    assert_false (Weather.RadarView.is_due (now, 0, now - TimeSpan.SECOND));
+    now = TimeSpan.HOUR;
+    assert_true (Weather.RadarView.is_due (now, now - 6 * TimeSpan.MINUTE, 0));
+    assert_false (Weather.RadarView.is_due (now, now - 4 * TimeSpan.MINUTE, 0));
+    assert_true (Weather.RadarView.is_due (now, 0, now - 2 * TimeSpan.MINUTE));
+}
+
 private static void a_failed_radar_says_so () {
     var radar = new Weather.RadarView (true);
     var other = new Gtk.Window () {
@@ -736,6 +748,7 @@ public static int main (string[] args) {
     Test.add_func ("/weather-ui/popover/report", the_popover_lays_out_the_report);
     Test.add_func ("/weather-ui/popover/notification", a_notification_opens_its_alert);
     Test.add_func ("/weather-ui/radar/popover", the_radar_plays_over_the_map);
+    Test.add_func ("/weather-ui/radar/just-booted", the_radar_loads_right_after_boot);
     Test.add_func ("/weather-ui/radar/failing", a_failed_radar_says_so);
     Test.add_func ("/weather-ui/radar/window", the_radar_window_takes_a_position);
     Test.add_func ("/weather-ui/session/resume", waking_up_checks_for_warnings);

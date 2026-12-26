@@ -200,12 +200,17 @@ public class Weather.RadarView : Gtk.Box {
             timer = Timeout.add (500, tick);
         }
 
-        var now = get_monotonic_time ();
-        if (now - loaded_at > MAX_AGE && now - failed_at > RETRY_AFTER) {
+        if (is_due (get_monotonic_time (), loaded_at, failed_at)) {
             cancellable.cancel ();
             cancellable = new Cancellable ();
             load.begin (cancellable);
         }
+    }
+
+    // Zero means never. The clock starts at boot, so an age counted from zero would hold the radar back there.
+    internal static bool is_due (int64 now, int64 loaded_at, int64 failed_at) {
+        return (loaded_at == 0 || now - loaded_at > MAX_AGE)
+            && (failed_at == 0 || now - failed_at > RETRY_AFTER);
     }
 
     private void stop () {
