@@ -334,6 +334,60 @@ private static void choose (double latitude, double longitude) {
     settings.set_value ("location", new Variant.maybe (null, new Variant.variant (city.serialize ())));
 }
 
+/* The cases share one indicator, as a panel does. Each that needs a report gets the service answering, Tulsa chosen
+ * and its warnings showing, the session in use and the popover closed; and leaves it so */
+private static bool reporting = false;
+
+private static void report_up (void* fixture) {
+    failing = false;
+    warned = true;
+    new Settings ("com.oculusdesktop.panel.weather").reset ("enabled");
+    desktop.presence (0);
+    choose (36.15, -95.99);
+    // A case before may have left a report without warnings: waking up asks again
+    if (panel.tooltip_text != "Tornado Warning") {
+        desktop.sleeping (false);
+    }
+    wait_for (() => indicator.visible && "Tornado Warning" == panel.tooltip_text, "the report");
+    var units = new Settings ("org.gnome.GWeather4");
+    units.set_string ("temperature-unit", "centigrade");
+    units.set_string ("speed-unit", "kph");
+    wait_for (() => "20°|" in text_of (panel), "centigrade");
+    requests = "";
+    reporting = true;
+}
+
+private static void report_down (void* fixture) {
+    // GLib also calls this for a case that a filtered run leaves out, which was never set up
+    if (!reporting) {
+        return;
+    }
+
+    reporting = false;
+    failing = false;
+    indicator.closed ();
+}
+
+/* The radar on its own, in a window that goes afterwards */
+private static Gtk.Window? radar_window = null;
+
+private static void radar_up (void* fixture) {
+    radar_window = new Gtk.Window () {
+        default_width = 500,
+        default_height = 500
+    };
+}
+
+private static void radar_down (void* fixture) {
+    if (radar_window == null) {
+        return;
+    }
+
+    failing = false;
+    radar_window.destroy ();
+    radar_window = null;
+}
+
 private static void a_failing_service_shows_nothing () {
     failing = true;
     requests = "";
@@ -512,11 +566,8 @@ private static void the_radar_loads_right_after_boot () {
 
 private static void a_failed_radar_says_so () {
     var radar = new Weather.RadarView (true);
-    var other = new Gtk.Window () {
-        child = radar,
-        default_width = 500,
-        default_height = 500
-    };
+    unowned var other = radar_window;
+    other.child = radar;
     failing = true;
     // A part of the country with a radar of its own, where no map is kept yet
     radar.set_position (61.2, -149.9);
@@ -541,7 +592,6 @@ private static void a_failed_radar_says_so () {
     wait_for (() => "GetMap" in requests, "pictures of the new size");
     assert_true ("x" in requests);
     assert_false (" 476x" in requests);
-    other.destroy ();
 }
 
 private static void waking_up_checks_for_warnings () {
@@ -745,15 +795,23 @@ public static int main (string[] args) {
 
     Test.add_func ("/weather-ui/service/failing", a_failing_service_shows_nothing);
     Test.add_func ("/weather-ui/service/report", the_panel_shows_the_weather_and_warnings);
-    Test.add_func ("/weather-ui/popover/report", the_popover_lays_out_the_report);
-    Test.add_func ("/weather-ui/popover/notification", a_notification_opens_its_alert);
-    Test.add_func ("/weather-ui/radar/popover", the_radar_plays_over_the_map);
+    var popovers = new TestSuite ("popover-with-report");
+    popovers.add (new TestCase ("report", report_up, (fixture) => the_popover_lays_out_the_report (), report_down));
+    popovers.add (new TestCase (
+        "notification", report_up, (fixture) => a_notification_opens_its_alert (), report_down
+    ));
+    popovers.add (new TestCase ("radar", report_up, (fixture) => the_radar_plays_over_the_map (), report_down));
+    TestSuite.get_root ().add_suite ((owned) popovers);
     Test.add_func ("/weather-ui/radar/just-booted", the_radar_loads_right_after_boot);
-    Test.add_func ("/weather-ui/radar/failing", a_failed_radar_says_so);
+    var radars = new TestSuite ("radar-alone");
+    radars.add (new TestCase ("failing", radar_up, (fixture) => a_failed_radar_says_so (), radar_down));
+    TestSuite.get_root ().add_suite ((owned) radars);
     Test.add_func ("/weather-ui/radar/window", the_radar_window_takes_a_position);
-    Test.add_func ("/weather-ui/session/resume", waking_up_checks_for_warnings);
-    Test.add_func ("/weather-ui/session/abroad", abroad_the_radar_is_a_web_page);
-    Test.add_func ("/weather-ui/session/off", turned_off_it_asks_nothing);
+    var session = new TestSuite ("session");
+    session.add (new TestCase ("resume", report_up, (fixture) => waking_up_checks_for_warnings (), report_down));
+    session.add (new TestCase ("abroad", report_up, (fixture) => abroad_the_radar_is_a_web_page (), report_down));
+    session.add (new TestCase ("off", report_up, (fixture) => turned_off_it_asks_nothing (), report_down));
+    TestSuite.get_root ().add_suite ((owned) session);
     var result = Test.run ();
 
     server.disconnect ();

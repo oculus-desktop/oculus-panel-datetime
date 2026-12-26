@@ -293,6 +293,56 @@ private static void choose_day (GLib.DateTime date) {
     settle ();
 }
 
+/* What a case adds to the calendar store, taken out again after it */
+private static string[] added_events;
+
+private static string add_event (string ical) {
+    var uid = create (events, ical);
+    added_events += uid;
+    return uid;
+}
+
+/* Each calendar case starts with the popover open on today and what the store held before the panel started, and the
+ * panel's settings as they come */
+private static bool calendar_is_up = false;
+/* Opening the popover loads the month anew, so it stays open from case to case until one closes it */
+private static bool popover_open = false;
+
+private static void calendar_up (void* fixture) {
+    added_events = {};
+    foreach (unowned var key in DateTime.Indicator.settings.settings_schema.list_keys ()) {
+        DateTime.Indicator.settings.reset (key);
+    }
+
+    FileUtils.unlink (home + "/calendar.log");
+    FileUtils.unlink (home + "/uri.log");
+    if (!popover_open) {
+        indicator.opened ();
+        popover_open = true;
+    }
+
+    wait_for (() => dots (today) == 3, "the dots");
+    choose_day (today);
+    wait_for (() => rows ().length == 4, "today's list: %s".printf (agenda ()));
+    calendar_is_up = true;
+}
+
+private static void calendar_down (void* fixture) {
+    // GLib also calls this for a case that a filtered run leaves out, which was never set up
+    if (!calendar_is_up) {
+        return;
+    }
+
+    calendar_is_up = false;
+    foreach (unowned var uid in added_events) {
+        try {
+            events.remove_object_sync (uid, null, ECal.ObjModType.ALL, ECal.OperationFlags.NONE);
+        } catch (Error e) {
+            // The case removed it itself
+        }
+    }
+}
+
 private static void the_panel_shows_the_time () throws Error {
     var settings = DateTime.Indicator.settings;
     settings.set_string ("clock-format", "ISO8601");
@@ -361,7 +411,7 @@ private static void the_calendar_shows_what_is_stored () {
 }
 
 private static void changes_in_the_store_appear () throws Error {
-    var uid = create (events, event ("Lunch", today, 12, 13));
+    var uid = add_event (event ("Lunch", today, 12, 13));
     wait_for (() => "Lunch <small>12:00 – 13:00</small>;" in agenda (), "a new event");
 
     var changed = new ICal.Component.from_string (event ("Long lunch", today, 12, 14));
@@ -379,7 +429,7 @@ private static void changes_in_the_store_appear () throws Error {
     choose_day (other);
     wait_for (() => rows ().length == 0, "an empty day");
     assert_cmpuint (dots (other), CompareOperator.EQ, 0);
-    uid = create (events, event ("Visit", other, 8, 9));
+    uid = add_event (event ("Visit", other, 8, 9));
     wait_for (() => dots (other) == 1, "its dot");
     events.remove_object_sync (uid, null, ECal.ObjModType.ALL, ECal.OperationFlags.NONE);
     wait_for (() => dots (other) == 0, "the dot to go");
@@ -490,12 +540,13 @@ private static void months_can_be_turned () {
     // Nothing is listened to once closed
     indicator.closed ();
     var before = agenda ();
-    create (events, event ("Unseen", today, 6, 7));
+    add_event (event ("Unseen", today, 6, 7));
     settle (1000);
     assert_cmpstr (agenda (), CompareOperator.EQ, before);
     indicator.opened ();
     wait_for (() => "Unseen" in agenda () || view.selected_date != null, "a fresh list");
     indicator.closed ();
+    popover_open = false;
 }
 
 // The cell of a day in the grid of this month, whether or not the day is of this month
@@ -529,7 +580,7 @@ private static void the_grid_marks_every_day_an_event_covers () throws Error {
     var last = model.data_range.last_dt;
     var before = dots_this_month (last);
     // A repeating event: its instances are worked out for the days the grid shows
-    var uid = create (events, "BEGIN:VEVENT\r\nSUMMARY:Late show\r\nDTSTART:%s\r\nDTEND:%s\r\nRRULE:FREQ=DAILY;COUNT=2\r\nEND:VEVENT\r\n"
+    var uid = add_event ("BEGIN:VEVENT\r\nSUMMARY:Late show\r\nDTSTART:%s\r\nDTEND:%s\r\nRRULE:FREQ=DAILY;COUNT=2\r\nEND:VEVENT\r\n"
         .printf (stamp (last.add_days (-1), 20), stamp (last.add_days (-1), 21)));
     wait_for (() => dots_this_month (last) == before + 1, "the dot on the last day of the grid");
     events.remove_object_sync (uid, null, ECal.ObjModType.ALL, ECal.OperationFlags.NONE);
@@ -538,13 +589,14 @@ private static void the_grid_marks_every_day_an_event_covers () throws Error {
     // Two days that are not today, both in the grid
     var first = today.add_days (today.get_day_of_month () > 14 ? -10 : 8);
     var second = first.add_days (1);
-    uid = create (events, "BEGIN:VEVENT\r\nSUMMARY:Trip\r\nDTSTART:%s\r\nDTEND:%s\r\nEND:VEVENT\r\n".printf (
+    uid = add_event ("BEGIN:VEVENT\r\nSUMMARY:Trip\r\nDTSTART:%s\r\nDTEND:%s\r\nEND:VEVENT\r\n".printf (
         stamp (first, 12), stamp (second, 12)));
     wait_for (() => dots_this_month (first) == 1 && dots_this_month (second) == 1, "a dot on both days");
     assert_cmpuint (dots_this_month (second.add_days (1)), CompareOperator.EQ, 0);
     events.remove_object_sync (uid, null, ECal.ObjModType.ALL, ECal.OperationFlags.NONE);
     wait_for (() => dots_this_month (first) == 0 && dots_this_month (second) == 0, "both dots to go");
     indicator.closed ();
+    popover_open = false;
 }
 
 private static void days_are_counted () {
@@ -737,37 +789,41 @@ public static int main (string[] args) {
     Test.add_func ("/clock/dates/range", days_are_counted);
     Test.add_func ("/clock/dates/zones", times_keep_their_zone);
     Test.add_func ("/clock/dates/events", events_belong_to_the_days_they_cover);
-    Test.add_data_func ("/clock/panel/time", () => {
+    var panel_suite = new TestSuite ("panel");
+    panel_suite.add (new TestCase ("time", calendar_up, (fixture) => {
         try {
             the_panel_shows_the_time ();
         } catch (Error e) {
             error ("%s", e.message);
         }
-    });
-    Test.add_func ("/clock/calendar/stored", the_calendar_shows_what_is_stored);
-    Test.add_data_func ("/clock/calendar/changes", () => {
+    }, calendar_down));
+    TestSuite.get_root ().add_suite ((owned) panel_suite);
+    var calendar = new TestSuite ("calendar");
+    calendar.add (new TestCase ("stored", calendar_up, (fixture) => the_calendar_shows_what_is_stored (), calendar_down));
+    calendar.add (new TestCase ("changes", calendar_up, (fixture) => {
         try {
             changes_in_the_store_appear ();
         } catch (Error e) {
             error ("%s", e.message);
         }
-    });
-    Test.add_data_func ("/clock/calendar/sources", () => {
+    }, calendar_down));
+    calendar.add (new TestCase ("sources", calendar_up, (fixture) => {
         try {
             a_new_calendar_is_picked_up ();
         } catch (Error e) {
             error ("%s", e.message);
         }
-    });
-    Test.add_func ("/clock/calendar/apps", rows_and_days_open_the_apps);
-    Test.add_func ("/clock/calendar/months", months_can_be_turned);
-    Test.add_data_func ("/clock/calendar/grid", () => {
+    }, calendar_down));
+    calendar.add (new TestCase ("apps", calendar_up, (fixture) => rows_and_days_open_the_apps (), calendar_down));
+    calendar.add (new TestCase ("months", calendar_up, (fixture) => months_can_be_turned (), calendar_down));
+    calendar.add (new TestCase ("grid", calendar_up, (fixture) => {
         try {
             the_grid_marks_every_day_an_event_covers ();
         } catch (Error e) {
             error ("%s", e.message);
         }
-    });
+    }, calendar_down));
+    TestSuite.get_root ().add_suite ((owned) calendar);
     var result = Test.run ();
 
     return result;

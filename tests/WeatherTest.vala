@@ -37,8 +37,35 @@ private void run (Weather.AlertTracker tracker, Weather.Alert[] alerts, out int 
     withdrawn = withdraw.length;
 }
 
+/* A tracker that has seen nothing, keeping nothing on disk */
+private Weather.AlertTracker? tracker = null;
+
+private void tracker_up (void* fixture) {
+    tracker = new Weather.AlertTracker (null);
+}
+
+private void tracker_down (void* fixture) {
+    tracker = null;
+}
+
+/* Where a tracker keeps what it announced, removed afterwards */
+private string? state_path = null;
+
+private void state_up (void* fixture) {
+    state_path = Path.build_filename (Environment.get_tmp_dir (), "weather-test-%u.ini".printf (Random.next_int ()));
+}
+
+private void state_down (void* fixture) {
+    // GLib also calls this for a case that a filtered run leaves out, which was never set up
+    if (state_path == null) {
+        return;
+    }
+
+    FileUtils.remove (state_path);
+    state_path = null;
+}
+
 private void test_tornado_once () {
-    var tracker = new Weather.AlertTracker (null);
     var warning = alert ("a", "Tornado Warning", "Extreme", "Immediate", "/O.NEW.KOUN.TO.W.0001.x-y/");
     int announced, withdrawn;
 
@@ -63,7 +90,6 @@ private void test_tornado_once () {
 }
 
 private void test_quiet () {
-    var tracker = new Weather.AlertTracker (null);
     int announced, withdrawn;
 
     var watch = alert ("w", "Tornado Watch", "Extreme", "Future");
@@ -80,7 +106,6 @@ private void test_quiet () {
 }
 
 private void test_escalation_and_references () {
-    var tracker = new Weather.AlertTracker (null);
     int announced, withdrawn;
 
     run (tracker, { alert ("1", "Flood", "Severe", "Immediate") }, out announced, out withdrawn);
@@ -99,7 +124,7 @@ private void test_escalation_and_references () {
 }
 
 private void test_persisted () {
-    var path = Path.build_filename (Environment.get_tmp_dir (), "weather-test-%u.ini".printf (Random.next_int ()));
+    unowned var path = state_path;
     int announced, withdrawn;
     var warning = alert ("a", "Tornado Warning", "Extreme", "Immediate", "/O.NEW.KOUN.TO.W.0002.x-y/");
 
@@ -107,7 +132,6 @@ private void test_persisted () {
     assert_cmpint (announced, CompareOperator.EQ, 1);
     run (new Weather.AlertTracker (path), { warning }, out announced, out withdrawn);
     assert_cmpint (announced, CompareOperator.EQ, 0);
-    FileUtils.remove (path);
 }
 
 private void test_units () {
@@ -175,10 +199,12 @@ private void test_samples () {
 
 public int main (string[] args) {
     Test.init (ref args);
-    Test.add_func ("/weather/alerts/tornado-once", test_tornado_once);
-    Test.add_func ("/weather/alerts/quiet", test_quiet);
-    Test.add_func ("/weather/alerts/escalation", test_escalation_and_references);
-    Test.add_func ("/weather/alerts/persisted", test_persisted);
+    var alerts = new TestSuite ("alerts");
+    alerts.add (new TestCase ("tornado-once", tracker_up, (fixture) => test_tornado_once (), tracker_down));
+    alerts.add (new TestCase ("quiet", tracker_up, (fixture) => test_quiet (), tracker_down));
+    alerts.add (new TestCase ("escalation", tracker_up, (fixture) => test_escalation_and_references (), tracker_down));
+    alerts.add (new TestCase ("persisted", state_up, (fixture) => test_persisted (), state_down));
+    TestSuite.get_root ().add_suite ((owned) alerts);
     Test.add_func ("/weather/units", test_units);
     Test.add_func ("/weather/nws-samples", test_samples);
     return Test.run ();
