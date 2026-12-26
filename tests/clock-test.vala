@@ -316,7 +316,8 @@ private static void calendar_up (void* fixture) {
 
     FileUtils.unlink (home + "/calendar.log");
     FileUtils.unlink (home + "/uri.log");
-    if (!popover_open) {
+    var opening = !popover_open;
+    if (opening) {
         indicator.opened ();
         popover_open = true;
     }
@@ -324,6 +325,11 @@ private static void calendar_up (void* fixture) {
     wait_for (() => dots (today) == 3, "the dots");
     choose_day (today);
     wait_for (() => rows ().length == 4, "today's list: %s".printf (agenda ()));
+    // Opening asks the store several times over, and the first answer already shows. An event added and removed
+    // before the last one is in keeps its dot
+    if (opening) {
+        settle (1000);
+    }
     calendar_is_up = true;
 }
 
@@ -392,7 +398,6 @@ private static void the_panel_shows_the_time () throws Error {
 }
 
 private static void the_calendar_shows_what_is_stored () {
-    indicator.opened ();
     // Written to the store before the panel started
     wait_for (() => dots (today) == 3, "the dots");
     choose_day (today);
@@ -575,7 +580,6 @@ private static uint dots_this_month (GLib.DateTime date) {
 }
 
 private static void the_grid_marks_every_day_an_event_covers () throws Error {
-    indicator.opened ();
     var model = DateTime.Widgets.CalendarModel.get_default (ECal.ClientSourceType.EVENTS);
     var last = model.data_range.last_dt;
     var before = dots_this_month (last);
