@@ -279,8 +279,9 @@ public class Weather.PopoverWidget : Gtk.Box {
             margin_start = margin_end = margin_top = margin_bottom = 9
         };
         expander.expanded = key in open_alerts;
-        expander.notify["expanded"].connect (() => {
-            if (expander.expanded) {
+        // The expander comes as an argument: a closure holding it would keep it alive for good
+        expander.notify["expanded"].connect ((object, pspec) => {
+            if (((Gtk.Expander) object).expanded) {
                 open_alerts.add (key);
             } else {
                 open_alerts.remove (key);
