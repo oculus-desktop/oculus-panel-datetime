@@ -127,6 +127,14 @@ namespace DateTime.Widgets {
             add_component_dots (source, components);
         }
 
+        private void on_day_event_add (GLib.DateTime date) {
+            on_event_add (date);
+        }
+
+        private void on_focus_enter (Gtk.EventControllerFocus controller) {
+            on_day_focus_in ((GridDay) controller.widget);
+        }
+
         private void on_day_focus_in (GridDay day) {
             debug ("on_day_focus_in %s", day.date.to_string ());
             if (selected_gridday != null) {
@@ -202,10 +210,11 @@ namespace DateTime.Widgets {
                 } else {
                     /* Still update_day to get the color of etc. right */
                     day = update_day (new GridDay (new_date), new_date, today, month_start);
-                    day.on_event_add.connect ((date) => on_event_add (date));
+                    // Methods: closures would tie the grid to its own days, and every grid ever shown would stay
+                    day.on_event_add.connect (on_day_event_add);
 
                     var focus_controller = new Gtk.EventControllerFocus ();
-                    focus_controller.enter.connect ((controller) => on_day_focus_in ((GridDay) controller.widget));
+                    focus_controller.enter.connect (on_focus_enter);
                     day.add_controller (focus_controller);
 
                     attach (day, col + 2, row);

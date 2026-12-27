@@ -614,6 +614,28 @@ private static void the_grid_marks_every_day_an_event_covers () throws Error {
     popover_open = false;
 }
 
+/* Showing the month loads each calendar once, and the grids it replaces are freed */
+private static void a_refresh_loads_once () {
+    var model = DateTime.Widgets.CalendarModel.get_default (ECal.ClientSourceType.EVENTS);
+    var loads = 0;
+    var handler = model.notify["month-start"].connect (() => loads++);
+
+    var alive = 0;
+    var grids = all (popover, typeof (DateTime.Widgets.Grid));
+    for (int i = 0; i < grids.length; i++) {
+        alive++;
+        grids[i].weak_ref (() => alive--);
+    }
+
+    grids = null;
+    assert_cmpint (alive, CompareOperator.EQ, 3);
+    ((DateTime.Widgets.CalendarView) all (popover, typeof (DateTime.Widgets.CalendarView))[0]).refresh ();
+    assert_cmpint (loads, CompareOperator.EQ, 1);
+    wait_for (() => alive == 0, "the old grids to be freed");
+    wait_for (() => dots (today) == 3, "the dots on the new ones");
+    model.disconnect (handler);
+}
+
 private static void days_are_counted () {
     var first = new GLib.DateTime.local (2026, 2, 27, 0, 0, 0);
     var range = new Util.DateRange (first, first.add_days (2));
@@ -836,6 +858,7 @@ public static int main (string[] args) {
             error ("%s", e.message);
         }
     }, calendar_down));
+    calendar.add (new TestCase ("refresh", calendar_up, (fixture) => a_refresh_loads_once (), calendar_down));
     calendar.add (new TestCase ("apps", calendar_up, (fixture) => rows_and_days_open_the_apps (), calendar_down));
     calendar.add (new TestCase ("months", calendar_up, (fixture) => months_can_be_turned (), calendar_down));
     calendar.add (new TestCase ("grid", calendar_up, (fixture) => {

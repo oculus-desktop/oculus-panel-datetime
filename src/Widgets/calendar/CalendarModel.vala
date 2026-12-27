@@ -47,6 +47,7 @@ namespace DateTime.Widgets {
         private E.SourceRegistry registry { get; private set; }
         private HashTable<string, ECal.Client> source_client;
         private HashTable<string, ECal.ClientView> source_view;
+        private GenericSet<string> connecting = new GenericSet<string> (str_hash, str_equal);
         public ECal.ClientSourceType source_type { get; construct; }
 
         private static HashTable<ECal.ClientSourceType, CalendarModel> calendar_model;
@@ -145,6 +146,7 @@ namespace DateTime.Widgets {
             unowned string uid = source.get_uid ();
 
             if (!source_client.contains (uid)) {
+                connecting.remove (uid);
                 return;
             }
 
@@ -187,6 +189,13 @@ namespace DateTime.Widgets {
         /* --- Helper Methods ---// */
 
         private void compute_ranges () {
+            int weeks;
+            data_range = range_of (month_start, out weeks);
+            num_weeks = weeks;
+        }
+
+        /* The days a grid of one month covers, without changing what the model is showing */
+        public Util.DateRange range_of (GLib.DateTime month_start, out int weeks) {
             var month_end = month_start.add_full (0, 1, -1);
 
             int dow = month_start.get_day_of_week ();
@@ -219,10 +228,11 @@ namespace DateTime.Widgets {
 
             var data_range_last = month_end.add_days (offset);
 
-            data_range = new Util.DateRange (data_range_first, data_range_last);
-            num_weeks = data_range.to_list ().size / 7;
+            var range = new Util.DateRange (data_range_first, data_range_last);
+            weeks = range.to_list ().size / 7;
 
             debug (@"Date ranges: ($data_range_first <= $month_start < $month_end <= $data_range_last)");
+            return range;
         }
 
         /* The grid's last day is included: the range ends where the day after it begins */
@@ -288,18 +298,20 @@ namespace DateTime.Widgets {
             }
 
             debug ("Adding source '%s'", source.dup_display_name ());
+            var uid = source.dup_uid ();
+            connecting.add (uid);
             try {
-                var client = (ECal.Client) ECal.Client.connect_sync (source, source_type, -1, null);
-                source_client.insert (source.dup_uid (), client);
+                // A calendar on a slow or unreachable server must not hold up the panel
+                var client = (ECal.Client) yield ECal.Client.connect (source, source_type, -1, null);
+                // Unless the source was removed while connecting
+                if (connecting.remove (uid)) {
+                    source_client.insert (uid, client);
+                    load_source (source);
+                }
             } catch (Error e) {
+                connecting.remove (uid);
                 critical (e.message);
             }
-
-            Idle.add (() => {
-                load_source (source);
-
-                return false;
-            });
         }
 
         private void debug_component (E.Source source, ECal.Component component) {

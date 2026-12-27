@@ -69,23 +69,10 @@ public class DateTime.Widgets.CalendarView : Gtk.Grid {
         tasks_model = CalendarModel.get_default (ECal.ClientSourceType.TASKS);
         start_month = Util.get_start_of_month ();
 
-        start_month_grid = create_grid ();
-        start_month_grid.set_range (events_model.data_range, events_model.month_start);
-        start_month_grid.update_weeks (events_model.data_range.first_dt, events_model.num_weeks);
-
-        events_model.change_month (-1);
-        tasks_model.change_month (-1);
-        var left_grid = create_grid ();
-        left_grid.set_range (events_model.data_range, events_model.month_start);
-        left_grid.update_weeks (events_model.data_range.first_dt, events_model.num_weeks);
-
-        events_model.change_month (2);
-        tasks_model.change_month (2);
-        var right_grid = create_grid ();
-        right_grid.set_range (events_model.data_range, events_model.month_start);
-        right_grid.update_weeks (events_model.data_range.first_dt, events_model.num_weeks);
-        events_model.change_month (-1);
-        tasks_model.change_month (-1);
+        start_month_grid = grid_for (start_month);
+        var left_grid = grid_for (start_month.add_months (-1));
+        var right_grid = grid_for (start_month.add_months (1));
+        set_month (start_month);
 
         carousel = new Adw.Carousel () {
             interactive = true,
@@ -123,8 +110,8 @@ public class DateTime.Widgets.CalendarView : Gtk.Grid {
         });
 
         carousel.page_changed.connect ((index) => {
-            events_model.change_month (-rel_postion);
-            tasks_model.change_month (-rel_postion);
+            // Each change of the models' month loads the calendars anew, so it is set once
+            var shown = events_model.month_start.add_months (-rel_postion);
             if (position > index) {
                 rel_postion--;
                 position--;
@@ -135,43 +122,40 @@ public class DateTime.Widgets.CalendarView : Gtk.Grid {
                 showtoday = false;
                 rel_postion = 0;
                 position = (int) carousel.get_position ();
+                set_month (shown);
                 label.label = events_model.month_start.format (_("%OB, %Y"));
                 start_month_grid.set_focus_to_today ();
                 return;
             } else {
-                events_model.change_month (rel_postion);
-                tasks_model.change_month (rel_postion);
                 return;
             }
-            events_model.change_month (rel_postion);
-            tasks_model.change_month (rel_postion);
+            set_month (shown.add_months (rel_postion));
             selected_date = null;
             selection_changed (selected_date);
 
             /* creates a new Grid, when the Hdy.Carousel is on it's first/last page*/
             if (index + 1 == (int) carousel.get_n_pages ()) {
-                events_model.change_month (1);
-                tasks_model.change_month (1);
-                var grid = create_grid ();
-                grid.set_range (events_model.data_range, events_model.month_start);
-                grid.update_weeks (events_model.data_range.first_dt, events_model.num_weeks);
-                carousel.append (grid);
-                events_model.change_month (-1);
-                tasks_model.change_month (-1);
-
+                carousel.append (grid_for (events_model.month_start.add_months (1)));
             } else if (index == 0) {
-                events_model.change_month (-1);
-                tasks_model.change_month (-1);
-                var grid = create_grid ();
-                grid.set_range (events_model.data_range, events_model.month_start);
-                grid.update_weeks (events_model.data_range.first_dt, events_model.num_weeks);
-                carousel.prepend (grid);
-                events_model.change_month (1);
-                tasks_model.change_month (1);
+                carousel.prepend (grid_for (events_model.month_start.add_months (-1)));
                 position++;
             }
             label.label = events_model.month_start.format (_("%OB, %Y"));
         });
+    }
+
+    private void set_month (GLib.DateTime month) {
+        events_model.month_start = month;
+        tasks_model.month_start = month;
+    }
+
+    private DateTime.Widgets.Grid grid_for (GLib.DateTime month) {
+        var grid = create_grid ();
+        int weeks;
+        var range = events_model.range_of (month, out weeks);
+        grid.set_range (range, month);
+        grid.update_weeks (range.first_dt, weeks);
+        return grid;
     }
 
     private DateTime.Widgets.Grid create_grid () {
@@ -205,25 +189,11 @@ public class DateTime.Widgets.CalendarView : Gtk.Grid {
             }
 
             start_month = Util.get_start_of_month ();
-            events_model.month_start = start_month;
-            tasks_model.month_start = start_month;
-            start_month_grid = create_grid ();
-            start_month_grid.set_range (events_model.data_range, events_model.month_start);
-            start_month_grid.update_weeks (events_model.data_range.first_dt, events_model.num_weeks);
-
-            events_model.change_month (-1);
-            tasks_model.change_month (-1);
-            var left_grid = create_grid ();
-            left_grid.set_range (events_model.data_range, events_model.month_start);
-            left_grid.update_weeks (events_model.data_range.first_dt, events_model.num_weeks);
-
-            events_model.change_month (2);
-            tasks_model.change_month (2);
-            var right_grid = create_grid ();
-            right_grid.set_range (events_model.data_range, events_model.month_start);
-            right_grid.update_weeks (events_model.data_range.first_dt, events_model.num_weeks);
-            events_model.change_month (-1);
-            tasks_model.change_month (-1);
+            start_month_grid = grid_for (start_month);
+            var left_grid = grid_for (start_month.add_months (-1));
+            var right_grid = grid_for (start_month.add_months (1));
+            // After the grids, so that they hear of what the load brings
+            set_month (start_month);
 
             carousel.append (left_grid);
             carousel.append (start_month_grid);
