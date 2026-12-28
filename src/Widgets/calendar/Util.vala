@@ -156,19 +156,32 @@ namespace Util {
         return res;
     }
 
-    public bool calcomp_is_on_day (ECal.Component comp, GLib.DateTime day) {
+    // How many times a component's times were converted, for the tests
+    public uint spans_computed = 0;
+
+    /* When a component starts and ends. Worked out once, then held against as many days as are asked about */
+    public struct Span {
+        public time_t start;
+        public time_t end;
+
+        /* Whether it reaches into the time from `first` up to `next` */
+        public bool covers (int64 first, int64 next) {
+            return start < next && first < end;
+        }
+    }
+
+    /* The zone of floating times. Looking it up reads files: ask once for a whole batch */
+    public unowned ICal.Timezone system_zone () {
 #if E_CAL_2_0
-        unowned ICal.Timezone system_timezone = ECal.util_get_system_timezone ();
+        return ECal.util_get_system_timezone ();
 #else
-        unowned ICal.Timezone system_timezone = ECal.Util.get_system_timezone ();
+        return ECal.Util.get_system_timezone ();
 #endif
+    }
 
-        var stripped_time = new GLib.DateTime.local (day.get_year (), day.get_month (), day.get_day_of_month (), 0, 0, 0);
+    public Span calcomp_span (ECal.Component comp, ICal.Timezone zone) {
+        spans_computed++;
 
-        var selected_date_unix = stripped_time.to_unix ();
-        var selected_date_unix_next = stripped_time.add_days (1).to_unix ();
-
-        /* We want to be relative to the local timezone */
         unowned ICal.Component? icomp = comp.get_icalcomponent ();
         ICal.Time? start_time = icomp.get_dtstart ();
         ICal.Time? due_time = icomp.get_due ();
@@ -186,30 +199,24 @@ namespace Util {
             }
         }
 
-        time_t start_unix = start_time.as_timet_with_zone (system_timezone);
-        time_t end_unix = end_time.as_timet_with_zone (system_timezone);
+        // A time that names its zone is read in it: only floating times and plain dates belong to the system's
+        return Span () {
+            start = start_time.as_timet_with_zone (start_time.get_timezone () ?? zone),
+            end = end_time.as_timet_with_zone (end_time.get_timezone () ?? zone)
+        };
+    }
 
-        /* If the selected date is inside the event */
-        if (start_unix < selected_date_unix && selected_date_unix_next < end_unix) {
-            return true;
-        }
+    /* The first second of a day, and of the one after it */
+    public void day_bounds (GLib.DateTime day, out int64 first, out int64 next) {
+        var midnight = new GLib.DateTime.local (day.get_year (), day.get_month (), day.get_day_of_month (), 0, 0, 0);
+        first = midnight.to_unix ();
+        next = midnight.add_days (1).to_unix ();
+    }
 
-        /* If the event start before the selected date but finished in the selected date */
-        if (start_unix < selected_date_unix && selected_date_unix < end_unix) {
-            return true;
-        }
-
-        /* If the event start after the selected date but finished after the selected date */
-        if (start_unix < selected_date_unix_next && selected_date_unix_next < end_unix) {
-            return true;
-        }
-
-        /* If the event is inside the selected date */
-        if (start_unix < selected_date_unix_next && selected_date_unix < end_unix) {
-            return true;
-        }
-
-        return false;
+    public bool calcomp_is_on_day (ECal.Component comp, GLib.DateTime day) {
+        int64 first, next;
+        day_bounds (day, out first, out next);
+        return calcomp_span (comp, system_zone ()).covers (first, next);
     }
 
     /* Returns true if 'a' and 'b' are the same E.Source */

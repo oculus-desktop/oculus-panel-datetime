@@ -29,7 +29,7 @@ interface Pantheon.AccountsService : Object {
 
 [DBus (name = "org.freedesktop.Accounts")]
 interface FDO.Accounts : Object {
-    public abstract string find_user_by_name (string username) throws GLib.Error;
+    public abstract async string find_user_by_name (string username) throws GLib.Error;
 }
 
 public class DateTime.Services.TimeManager : Object {
@@ -62,17 +62,27 @@ public class DateTime.Services.TimeManager : Object {
 
             // Listen for the D-BUS server that controls time settings
             Bus.watch_name (BusType.SYSTEM, "org.freedesktop.timedate1", BusNameWatcherFlags.NONE, on_watch, on_unwatch);
-            // Listen for the signal that is fired when waking up from sleep, then update time
-            manager = Bus.get_proxy_sync (BusType.SYSTEM, "org.freedesktop.login1", "/org/freedesktop/login1");
-            manager.prepare_for_sleep.connect ((sleeping) => {
-                if (!sleeping) {
-                    update_current_time ();
-                    minute_changed ();
-                    add_timeout ();
-                }
-            });
+            watch_sleep.begin ();
         } catch (Error e) {
             warning (e.message);
+        }
+    }
+
+    // Listen for the signal that is fired when waking up from sleep, then update time
+    private async void watch_sleep () {
+        try {
+            manager = yield Bus.get_proxy<Manager> (BusType.SYSTEM, "org.freedesktop.login1", "/org/freedesktop/login1");
+            manager.prepare_for_sleep.connect (on_prepare_for_sleep);
+        } catch (Error e) {
+            warning (e.message);
+        }
+    }
+
+    private void on_prepare_for_sleep (bool sleeping) {
+        if (!sleeping) {
+            update_current_time ();
+            minute_changed ();
+            add_timeout ();
         }
     }
 
@@ -85,7 +95,7 @@ public class DateTime.Services.TimeManager : Object {
             var accounts_service = yield GLib.Bus.get_proxy<FDO.Accounts> (GLib.BusType.SYSTEM,
                                                                            "org.freedesktop.Accounts",
                                                                            "/org/freedesktop/Accounts");
-            var user_path = accounts_service.find_user_by_name (GLib.Environment.get_user_name ());
+            var user_path = yield accounts_service.find_user_by_name (GLib.Environment.get_user_name ());
 
             var greeter_act = yield GLib.Bus.get_proxy<Pantheon.AccountsService> (GLib.BusType.SYSTEM,
                                                     "org.freedesktop.Accounts",

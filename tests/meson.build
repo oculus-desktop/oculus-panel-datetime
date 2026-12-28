@@ -14,6 +14,8 @@ test_schemas = custom_target('test-schemas',
 
 test_env = environment()
 test_env.set('GSETTINGS_BACKEND', 'memory')
+# Only the X server the run was given: never a Wayland desktop that happens to be around
+test_env.set('GDK_BACKEND', 'x11')
 test_env.set('GSETTINGS_SCHEMA_DIR', meson.current_build_dir())
 # Never the machine's own services
 test_env.set('DBUS_SYSTEM_BUS_ADDRESS', 'unix:path=/nonexistent')
@@ -21,10 +23,11 @@ test_env.set('DBUS_SYSTEM_BUS_ADDRESS', 'unix:path=/nonexistent')
 weather_ui_test = executable(
     'test-weather-ui',
     'weather-ui-test.vala',
+    'Stall.vala',
     config_file,
     weather_model_sources,
     weather_ui_sources,
-    dependencies: weather_deps,
+    dependencies: weather_deps + [meson.get_compiler('vala').find_library('posix')],
     build_by_default: false,
 )
 weather_ui_env = test_env
@@ -34,6 +37,7 @@ test('weather-ui', weather_ui_test, env: weather_ui_env, depends: [test_schemas,
 clock_test = executable(
     'test-clock',
     'clock-test.vala',
+    'Stall.vala',
     gresource,
     config_file,
     datetime_sources,
@@ -41,3 +45,27 @@ clock_test = executable(
     build_by_default: false,
 )
 test('clock', clock_test, env: test_env, depends: test_schemas, timeout: 120)
+
+calendar_model_test = executable(
+    'test-calendar-model',
+    'calendar-model-test.vala',
+    'Stall.vala',
+    gresource,
+    config_file,
+    datetime_sources,
+    dependencies: datetime_deps + [math_dep],
+    build_by_default: false,
+)
+test('calendar-model', calendar_model_test, env: test_env, depends: test_schemas)
+
+weather_async_test = executable(
+    'test-weather-async',
+    'weather-async-test.vala',
+    'Stall.vala',
+    config_file,
+    weather_model_sources,
+    weather_ui_sources,
+    dependencies: weather_deps + [meson.get_compiler('vala').find_library('posix')],
+    build_by_default: false,
+)
+test('weather-async', weather_async_test, env: test_env, depends: test_schemas, timeout: 120)

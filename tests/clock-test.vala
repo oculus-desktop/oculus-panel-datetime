@@ -43,6 +43,8 @@ private class FakeSystem : Object {
     private DBusConnection connection;
     private string format = "24h";
     private Mutex mutex = Mutex ();
+    // How long each answer takes, in milliseconds
+    public int delay = 0;
 
     public FakeSystem () throws Error {
         connection = new DBusConnection.for_address_sync (
@@ -95,6 +97,7 @@ private class FakeSystem : Object {
         }
 
         unowned var member = message.get_member ();
+        Thread.usleep (AtomicInt.get (ref delay) * 1000);
         var reply = new DBusMessage.method_reply (message);
         mutex.lock ();
         var value = new Variant.string (format);
@@ -444,7 +447,9 @@ private static void removals_during_a_reload_are_seen () throws Error {
 
     // Gone from the store, and the month asked for again before the panel has heard of it
     events.remove_object_sync (uid, null, ECal.ObjModType.ALL, ECal.OperationFlags.NONE);
-    DateTime.Widgets.CalendarModel.get_default (ECal.ClientSourceType.EVENTS).change_month (0);
+    var model = DateTime.Widgets.CalendarModel.get_default (ECal.ClientSourceType.EVENTS);
+    model.change_month (1);
+    model.change_month (-1);
     wait_for (() => dots (other) == 0, "its dot to go");
     wait_for (() => rows ().length == 0, "its row to go: " + agenda ());
     assert_cmpuint (dots (today), CompareOperator.EQ, 3);
@@ -532,6 +537,8 @@ private static void months_can_be_turned () {
     now.clicked ();
     wait_for (() => title.label == month.format ("%OB, %Y"), "this month");
     wait_for (() => rows ().length == 4, "today's list: " + agenda ());
+    // The carousel lays out the page it added on arriving before the next press means anything
+    settle ();
 
     for (int i = 1; i <= 3; i++) {
         back.clicked ();
@@ -614,26 +621,172 @@ private static void the_grid_marks_every_day_an_event_covers () throws Error {
     popover_open = false;
 }
 
-/* Showing the month loads each calendar once, and the grids it replaces are freed */
-private static void a_refresh_loads_once () {
+/* A new month re-uses the grids on hand and loads once */
+private static void a_new_month_loads_once () {
+    var model = DateTime.Widgets.CalendarModel.get_default (ECal.ClientSourceType.EVENTS);
+    var view = (DateTime.Widgets.CalendarView) all (popover, typeof (DateTime.Widgets.CalendarView))[0];
+    var loads = 0;
+    var handler = model.notify["month-start"].connect (() => loads++);
+    var middle = (DateTime.Widgets.Grid) carousel ().get_nth_page (1);
+    var next_month = Util.get_start_of_month ().add_months (1);
+
+    view.refresh (new GLib.DateTime.now_local ().add_months (1));
+    assert_cmpint (loads, CompareOperator.EQ, 1);
+    assert_true (carousel ().get_nth_page (1) == middle);
+    assert_cmpstr (middle.month.format ("%F"), CompareOperator.EQ, next_month.format ("%F"));
+    settle (500);
+    assert_cmpstr (middle.month.format ("%F"), CompareOperator.EQ, next_month.format ("%F"));
+    view.refresh ();
+    assert_cmpint (loads, CompareOperator.EQ, 2);
+    wait_for (() => dots (today) == 3, "the dots back");
+    model.disconnect (handler);
+}
+
+/* A slow accounts or login service must not hold up the panel */
+private static void the_clock_waits_for_no_service () {
+    AtomicInt.set (ref services.delay, 200);
+    var stall = new Test.Stall ();
+    var manager = new DateTime.Services.TimeManager ();
+    var ms = stall.finish (900);
+    AtomicInt.set (ref services.delay, 0);
+    assert_true (ms < Test.Stall.LIMIT_MS);
+    assert_nonnull (manager);
+}
+
+private static GenericArray<Gtk.Widget> month_grids () {
+    return all (popover, typeof (DateTime.Widgets.Grid));
+}
+
+private static Adw.Carousel carousel () {
+    return (Adw.Carousel) all (popover, typeof (Adw.Carousel))[0];
+}
+
+/* Opening the popover again on the same day keeps what was built */
+private static void reopening_rebuilds_nothing () {
+    settle (500);
+    var before = month_grids ();
+    var first = before[0];
+    var middle = before[1];
     var model = DateTime.Widgets.CalendarModel.get_default (ECal.ClientSourceType.EVENTS);
     var loads = 0;
     var handler = model.notify["month-start"].connect (() => loads++);
+    indicator.closed ();
+    indicator.opened ();
+    settle (500);
+    assert_true (month_grids ()[0] == first);
+    assert_true (month_grids ()[1] == middle);
+    assert_cmpint (loads, CompareOperator.EQ, 0);
+    assert_cmpuint (rows ().length, CompareOperator.EQ, 4);
+    model.disconnect (handler);
+}
 
-    var alive = 0;
-    var grids = all (popover, typeof (DateTime.Widgets.Grid));
-    for (int i = 0; i < grids.length; i++) {
-        alive++;
-        grids[i].weak_ref (() => alive--);
+private static void turning_months_keeps_few_pages () {
+    var view = (DateTime.Widgets.CalendarView) all (popover, typeof (DateTime.Widgets.CalendarView))[0];
+    var buttons = all (view, typeof (Gtk.Button));
+    var next = (Gtk.Button) buttons[2];
+    var title = (Gtk.Label) all (view, typeof (Gtk.Label))[0];
+    var month = Util.get_start_of_month ();
+    var freed = false;
+    carousel ().get_nth_page (0).weak_ref (() => freed = true);
+    for (int i = 1; i <= 8; i++) {
+        next.clicked ();
+        var expected = month.add_months (i).format ("%OB, %Y");
+        wait_for (() => title.label == expected, expected);
+        settle (400);
     }
 
-    grids = null;
-    assert_cmpint (alive, CompareOperator.EQ, 3);
-    ((DateTime.Widgets.CalendarView) all (popover, typeof (DateTime.Widgets.CalendarView))[0]).refresh ();
-    assert_cmpint (loads, CompareOperator.EQ, 1);
-    wait_for (() => alive == 0, "the old grids to be freed");
-    wait_for (() => dots (today) == 3, "the dots on the new ones");
+    assert_cmpuint (carousel ().n_pages, CompareOperator.LE, 5);
+    wait_for (() => freed, "a dropped page to be freed");
+    ((Gtk.Button) buttons[1]).clicked ();
+    wait_for (() => title.label == month.format ("%OB, %Y"), "this month");
+    wait_for (() => rows ().length == 4, "today's list: " + agenda ());
+    settle (500);
+}
+
+/* Each component's times are read once, not once for every day shown */
+private static void days_are_worked_out_once () {
+    var other = today.get_day_of_month () > 14 ? today.add_days (-7) : today.add_days (7);
+    Util.spans_computed = 0;
+    add_event (event ("Once", other, 8, 9));
+    wait_for (() => dots (other) == 1, "its dot");
+    settle ();
+    // One for each month's grid on hand, and the list's for the day chosen
+    assert_cmpuint (Util.spans_computed, CompareOperator.LE, 12);
+}
+
+/* A popover nobody sees draws no dots; they are there when it is shown */
+private static void a_hidden_grid_waits () {
+    var other = today.get_day_of_month () > 14 ? today.add_days (-7) : today.add_days (7);
+    var model = DateTime.Widgets.CalendarModel.get_default (ECal.ClientSourceType.EVENTS);
+    // What an earlier case left there is gone first
+    wait_for (() => dots (other) == 0, "an empty day");
+    popover.visible = false;
+    var added = 0;
+    var handler = model.components_added.connect (() => added++);
+    add_event (event ("Later", other, 8, 9));
+    wait_for (() => added > 0, "the model to hear of it");
+    settle ();
+    assert_cmpuint (dots (other), CompareOperator.EQ, 0);
+    popover.visible = true;
+    wait_for (() => dots (other) == 1, "its dot once shown");
     model.disconnect (handler);
+}
+
+private static void the_list_keeps_its_rows () {
+    var dentist = row_called ("Dentist");
+    add_event (event ("Lunch", today, 12, 13));
+    wait_for (() => rows ().length == 5, "the new event: " + agenda ());
+    assert_true (row_called ("Dentist") == dentist);
+}
+
+/* A row that stays while the all-day ones above it go loses its heading with them */
+private static void headings_follow_the_rows () throws Error {
+    var other = today.get_day_of_month () > 14 ? today.add_days (-7) : today.add_days (7);
+    var whole = add_event ("BEGIN:VEVENT\r\nSUMMARY:Fair\r\nDTSTART;VALUE=DATE:%s\r\nDTEND;VALUE=DATE:%s\r\nEND:VEVENT\r\n"
+        .printf (other.format ("%Y%m%d"), other.add_days (1).format ("%Y%m%d")));
+    add_event (event ("Talk", other, 8, 9));
+    choose_day (other);
+    wait_for (() => agenda () == "[All Day]Fair;[During the Day]Talk <small>08:00 – 09:00</small>;",
+              "both rows: " + agenda ());
+    events.remove_object_sync (whole, null, ECal.ObjModType.ALL, ECal.OperationFlags.NONE);
+    wait_for (() => rows ().length == 1, "the whole day to go: " + agenda ());
+    settle ();
+    assert_cmpstr (agenda (), CompareOperator.EQ, "Talk <small>08:00 – 09:00</small>;");
+    choose_day (today);
+}
+
+/* The button for today, from a month so far off that today's page was dropped */
+private static void today_is_chosen_from_far_away (bool shown) {
+    var view = (DateTime.Widgets.CalendarView) all (popover, typeof (DateTime.Widgets.CalendarView))[0];
+    var buttons = all (view, typeof (Gtk.Button));
+    var next = (Gtk.Button) buttons[2];
+    var title = (Gtk.Label) all (view, typeof (Gtk.Label))[0];
+    var month = Util.get_start_of_month ();
+    for (int i = 1; i <= 6; i++) {
+        next.clicked ();
+        var expected = month.add_months (i).format ("%OB, %Y");
+        wait_for (() => title.label == expected, expected);
+        settle (400);
+    }
+
+    wait_for (() => rows ().length == 0, "the list to empty");
+    GLib.DateTime? heard = null;
+    var handler = view.selection_changed.connect ((date) => heard = date);
+    view.visible = shown;
+    ((Gtk.Button) buttons[1]).clicked ();
+    assert_nonnull (heard);
+    assert_cmpstr (heard.format ("%F"), CompareOperator.EQ, today.format ("%F"));
+    assert_cmpstr (view.selected_date.format ("%F"), CompareOperator.EQ, today.format ("%F"));
+    assert_cmpstr (title.label, CompareOperator.EQ, month.format ("%OB, %Y"));
+    view.visible = true;
+    wait_for (() => rows ().length == 4, "today's list: " + agenda ());
+    settle (500);
+    var cell = day_cell (today);
+    assert_true ((cell.get_state_flags () & Gtk.StateFlags.SELECTED) != 0);
+    if (shown) {
+        assert_true (cell.get_root ().get_focus () == cell);
+    }
+    view.disconnect (handler);
 }
 
 private static void days_are_counted () {
@@ -783,7 +936,7 @@ public static int main (string[] args) {
         return 77;
     }
 
-    Test.init (ref args);
+    GLib.Test.init (ref args);
     Log.set_always_fatal (LogLevelFlags.LEVEL_ERROR | LogLevelFlags.LEVEL_CRITICAL);
 
     try {
@@ -823,9 +976,9 @@ public static int main (string[] args) {
     window.present ();
     settle (500);
 
-    Test.add_func ("/clock/dates/range", days_are_counted);
-    Test.add_func ("/clock/dates/zones", times_keep_their_zone);
-    Test.add_func ("/clock/dates/events", events_belong_to_the_days_they_cover);
+    GLib.Test.add_func ("/clock/dates/range", days_are_counted);
+    GLib.Test.add_func ("/clock/dates/zones", times_keep_their_zone);
+    GLib.Test.add_func ("/clock/dates/events", events_belong_to_the_days_they_cover);
     var panel_suite = new TestSuite ("panel");
     panel_suite.add (new TestCase ("time", calendar_up, (fixture) => {
         try {
@@ -834,6 +987,8 @@ public static int main (string[] args) {
             error ("%s", e.message);
         }
     }, calendar_down));
+    panel_suite.add (new TestCase ("services", calendar_up, (fixture) => the_clock_waits_for_no_service (),
+                                   calendar_down));
     TestSuite.get_root ().add_suite ((owned) panel_suite);
     var calendar = new TestSuite ("calendar");
     calendar.add (new TestCase ("stored", calendar_up, (fixture) => the_calendar_shows_what_is_stored (), calendar_down));
@@ -858,7 +1013,23 @@ public static int main (string[] args) {
             error ("%s", e.message);
         }
     }, calendar_down));
-    calendar.add (new TestCase ("refresh", calendar_up, (fixture) => a_refresh_loads_once (), calendar_down));
+    calendar.add (new TestCase ("refresh", calendar_up, (fixture) => a_new_month_loads_once (), calendar_down));
+    calendar.add (new TestCase ("reopen", calendar_up, (fixture) => reopening_rebuilds_nothing (), calendar_down));
+    calendar.add (new TestCase ("list", calendar_up, (fixture) => the_list_keeps_its_rows (), calendar_down));
+    calendar.add (new TestCase ("headings", calendar_up, (fixture) => {
+        try {
+            headings_follow_the_rows ();
+        } catch (Error e) {
+            error ("%s", e.message);
+        }
+    }, calendar_down));
+    calendar.add (new TestCase ("spans", calendar_up, (fixture) => days_are_worked_out_once (), calendar_down));
+    calendar.add (new TestCase ("hidden", calendar_up, (fixture) => a_hidden_grid_waits (), calendar_down));
+    calendar.add (new TestCase ("pages", calendar_up, (fixture) => turning_months_keeps_few_pages (), calendar_down));
+    calendar.add (new TestCase ("far-today", calendar_up, (fixture) => today_is_chosen_from_far_away (true),
+                                calendar_down));
+    calendar.add (new TestCase ("far-today-hidden", calendar_up, (fixture) => today_is_chosen_from_far_away (false),
+                                calendar_down));
     calendar.add (new TestCase ("apps", calendar_up, (fixture) => rows_and_days_open_the_apps (), calendar_down));
     calendar.add (new TestCase ("months", calendar_up, (fixture) => months_can_be_turned (), calendar_down));
     calendar.add (new TestCase ("grid", calendar_up, (fixture) => {
@@ -869,7 +1040,7 @@ public static int main (string[] args) {
         }
     }, calendar_down));
     TestSuite.get_root ().add_suite ((owned) calendar);
-    var result = Test.run ();
+    var result = GLib.Test.run ();
 
     return result;
 }

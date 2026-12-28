@@ -16,6 +16,87 @@
  */
 
 namespace DateTime.Widgets {
+    private delegate void Work ();
+
+    /* Runs on a thread of its own, and returns to the main loop when done */
+    private async void in_thread (owned Work work) {
+        SourceFunc resume = in_thread.callback;
+        new Thread<bool> ("calendar", () => {
+            work ();
+            Idle.add ((owned) resume, Priority.DEFAULT);
+            return true;
+        });
+        yield;
+    }
+
+    private enum Change {
+        ADDED,
+        MODIFIED,
+        REMOVED,
+        COMPLETE
+    }
+
+    private class Job {
+        public Change change;
+        public GenericArray<ICal.Component> objects;
+        public GenericArray<ECal.ComponentId> ids;
+    }
+
+    /* One calendar's query for one range. What it reports is taken in order, one thing at a time */
+    private class Load : Object {
+        public E.Source source;
+        public CalendarClient client;
+        public Gee.TreeMultiMap<string, ECal.Component> components;
+        public CalendarQuery? query = null;
+        public bool cancelled = false;
+        public Queue<Job> jobs = new Queue<Job> ();
+        public bool busy = false;
+
+        public signal void reported ();
+
+        public void listen (CalendarQuery query) {
+            this.query = query;
+            query.objects_added.connect (on_added);
+            query.objects_modified.connect (on_modified);
+            query.objects_removed.connect (on_removed);
+            query.complete.connect (on_complete);
+        }
+
+        private void on_added (GenericArray<ICal.Component> objects) {
+            push (new Job () { change = Change.ADDED, objects = objects });
+        }
+
+        private void on_modified (GenericArray<ICal.Component> objects) {
+            push (new Job () { change = Change.MODIFIED, objects = objects });
+        }
+
+        private void on_removed (GenericArray<ECal.ComponentId> ids) {
+            push (new Job () { change = Change.REMOVED, ids = ids });
+        }
+
+        private void on_complete () {
+            push (new Job () { change = Change.COMPLETE });
+        }
+
+        private void push (owned Job job) {
+            jobs.push_tail ((owned) job);
+            reported ();
+        }
+
+        public void cancel () {
+            cancelled = true;
+            jobs.clear ();
+            if (query != null) {
+                stop.begin (query);
+                query = null;
+            }
+        }
+
+        private static async void stop (CalendarQuery query) {
+            yield in_thread (() => query.stop ());
+        }
+    }
+
     public class CalendarModel : Object {
         /* The data_range is the range of dates for which this model is storing
          * data.
@@ -44,11 +125,13 @@ namespace DateTime.Widgets {
         /* A source's view has handed over all there is in the range: whatever else was shown is gone */
         public signal void source_loaded (E.Source source);
 
-        private E.SourceRegistry registry { get; private set; }
-        private HashTable<string, ECal.Client> source_client;
-        private HashTable<string, ECal.ClientView> source_view;
-        private GenericSet<string> connecting = new GenericSet<string> (str_hash, str_equal);
+        private HashTable<string, CalendarClient> source_client;
+        private HashTable<string, E.Source> sources;
+        private HashTable<string, Load> loads;
+        // The sources being connected to, each with what cancels the attempt
+        private HashTable<string, Cancellable> connecting = new HashTable<string, Cancellable> (str_hash, str_equal);
         public ECal.ClientSourceType source_type { get; construct; }
+        public CalendarStore store { get; construct; }
 
         private static HashTable<ECal.ClientSourceType, CalendarModel> calendar_model;
 
@@ -66,16 +149,15 @@ namespace DateTime.Widgets {
             return calendar_model.@get (source_type);
         }
 
-        public CalendarModel (ECal.ClientSourceType source_type) {
-            Object (source_type: source_type);
+        public CalendarModel (ECal.ClientSourceType source_type, CalendarStore? store = null) {
+            Object (source_type: source_type, store: store ?? new EdsStore ());
         }
 
         construct {
-            open.begin ();
-
-            source_client = new HashTable<string, ECal.Client> (str_hash, str_equal);
+            source_client = new HashTable<string, CalendarClient> (str_hash, str_equal);
+            sources = new HashTable<string, E.Source> (str_hash, str_equal);
             source_components = new HashTable<E.Source, Gee.TreeMultiMap<string, ECal.Component> > (Util.source_hash_func, Util.source_equal_func);
-            source_view = new HashTable<string, ECal.ClientView> (str_hash, str_equal);
+            loads = new HashTable<string, Load> (str_hash, str_equal);
 
             int week_start = Posix.NLTime.FIRST_WEEKDAY.to_string ().data[0];
             if (week_start >= 1 && week_start <= 7) {
@@ -85,75 +167,68 @@ namespace DateTime.Widgets {
             month_start = Util.get_start_of_month ();
             compute_ranges ();
             notify["month-start"].connect (on_parameter_changed);
+            open.begin ();
         }
 
         private async void open () {
             try {
-                registry = yield new E.SourceRegistry (null);
-                registry.source_removed.connect (remove_source);
-                registry.source_added.connect ((source) => add_source_async.begin (source));
+                yield store.open ();
+                store.source_removed.connect (remove_source);
+                store.source_added.connect (on_source_added);
+                store.source_changed.connect (on_source_changed);
 
-                // Add sources
-                if (source_type == ECal.ClientSourceType.TASKS) {
-                    registry.list_sources (E.SOURCE_EXTENSION_TASK_LIST).foreach ((source) => {
-                        E.SourceTaskList list = (E.SourceTaskList)source.get_extension (E.SOURCE_EXTENSION_TASK_LIST);
-                        if (list.selected == true && source.enabled == true) {
-                            add_source_async.begin (source);
-                        }
-                    });
-
-                } else {
-                    registry.list_sources (E.SOURCE_EXTENSION_CALENDAR).foreach ((source) => {
-                        E.SourceCalendar cal = (E.SourceCalendar)source.get_extension (E.SOURCE_EXTENSION_CALENDAR);
-                        if (cal.selected == true && source.enabled == true) {
-                            add_source_async.begin (source);
-                        }
-                    });
+                var extension = source_type == ECal.ClientSourceType.TASKS
+                    ? E.SOURCE_EXTENSION_TASK_LIST : E.SOURCE_EXTENSION_CALENDAR;
+                foreach (var source in store.list (extension)) {
+                    add_source_async.begin (source);
                 }
-
-                load_all_sources ();
             } catch (GLib.Error error) {
                 critical (error.message);
             }
         }
 
+        private void on_source_added (E.Source source) {
+            add_source_async.begin (source);
+        }
+
+        // Ticked or unticked, enabled or disabled
+        private void on_source_changed (E.Source source) {
+            if (is_wanted (source)) {
+                add_source_async.begin (source);
+            } else {
+                remove_source (source);
+            }
+        }
+
+        private bool is_wanted (E.Source source) {
+            var extension = source_type == ECal.ClientSourceType.TASKS
+                ? E.SOURCE_EXTENSION_TASK_LIST : E.SOURCE_EXTENSION_CALENDAR;
+            return source.has_extension (extension) && source.enabled
+                && ((E.SourceSelectable) source.get_extension (extension)).selected;
+        }
+
         private void load_all_sources () {
-            lock (source_client) {
-                foreach (var id in source_client.get_keys ()) {
-                    var source = registry.ref_source (id);
-
-                    if (source_type == ECal.ClientSourceType.TASKS) {
-                        E.SourceTaskList list = (E.SourceTaskList)source.get_extension (E.SOURCE_EXTENSION_TASK_LIST);
-
-                        if (list.selected == true && source.enabled == true) {
-                            load_source (source);
-                        }
-
-                    } else {
-                        E.SourceCalendar cal = (E.SourceCalendar)source.get_extension (E.SOURCE_EXTENSION_CALENDAR);
-
-                        if (cal.selected == true && source.enabled == true) {
-                            load_source (source);
-                        }
-                    }
-                }
+            foreach (var id in source_client.get_keys ()) {
+                load_source (sources[id]);
             }
         }
 
         private void remove_source (E.Source source) {
-            debug ("Removing source '%s'", source.dup_display_name ());
-            /* Already out of the model, so do nothing */
             unowned string uid = source.get_uid ();
+            var attempt = connecting.get (uid);
+            if (attempt != null) {
+                attempt.cancel ();
+                connecting.remove (uid);
+            }
 
             if (!source_client.contains (uid)) {
-                connecting.remove (uid);
                 return;
             }
 
-            stop_view (uid);
-            lock (source_client) {
-                source_client.remove (uid);
-            }
+            debug ("Removing source '%s'", source.dup_display_name ());
+            stop_load (uid);
+            source_client.remove (uid);
+            sources.remove (uid);
 
             // Not there yet when the source goes before its first load
             var loaded = source_components.get (source);
@@ -163,19 +238,12 @@ namespace DateTime.Widgets {
             }
         }
 
-        private void stop_view (string uid) {
-            var view = source_view.get (uid);
-            if (view == null) {
-                return;
+        private void stop_load (string uid) {
+            var load = loads.get (uid);
+            if (load != null) {
+                load.cancel ();
+                loads.remove (uid);
             }
-
-            try {
-                view.stop ();
-            } catch (Error e) {
-                warning (e.message);
-            }
-
-            source_view.remove (uid);
         }
 
         public void change_month (int relative) {
@@ -241,8 +309,8 @@ namespace DateTime.Widgets {
         }
 
         private void load_source (E.Source source) {
-            // The view of the range asked for before is of no more use
-            stop_view (source.get_uid ());
+            // The query of the range asked for before is of no more use
+            stop_load (source.get_uid ());
 
             /* create empty source-component map */
             var components = new Gee.TreeMultiMap<string, ECal.Component> (
@@ -259,58 +327,121 @@ namespace DateTime.Widgets {
                 query = @"AND (NOT is-completed?) (due-in-time-range? (make-time \"$iso_first\") (make-time \"$iso_last\"))";
             }
 
-            ECal.Client client;
-            lock (source_client) {
-                client = source_client.get (source.dup_uid ());
-            }
+            var load = new Load () {
+                source = source,
+                client = source_client.get (source.get_uid ()),
+                components = components
+            };
+            load.reported.connect (on_reported);
+            loads.set (source.dup_uid (), load);
+            run.begin (load, query);
+        }
 
-            if (client == null) {
+        private async void run (Load load, string sexp) {
+            CalendarQuery query;
+            try {
+                debug ("Getting client-view for source '%s'", load.source.dup_display_name ());
+                query = yield load.client.query (sexp);
+            } catch (Error e) {
+                critical ("Error loading client-view from source '%s': %s", load.source.dup_display_name (), e.message);
                 return;
             }
 
-            debug ("Getting client-view for source '%s'", source.dup_display_name ());
-            client.get_view.begin (query, null, (obj, results) => {
-                var view = on_client_view_received (results, source, client);
-                // Nor is this one if a later load, or the source's removal, overtook it: replies come in any order
-                if (view == null || source_components.get (source) != components) {
-                    return;
-                }
+            // A later load, or the source's removal, may have overtaken this one: replies come in any order
+            if (load.cancelled) {
+                return;
+            }
 
-                view.objects_added.connect ((objects) => on_objects_added (source, client, objects));
-                view.objects_removed.connect ((objects) => on_objects_removed (source, client, objects));
-                view.objects_modified.connect ((objects) => on_objects_modified (source, client, objects));
-                // Its error is left out: null on success, which the binding would refuse
-                view.complete.connect (() => source_loaded (source));
+            load.listen (query);
+            string? failure = null;
+            yield in_thread (() => {
                 try {
-                    view.start ();
+                    query.start ();
                 } catch (Error e) {
-                    critical (e.message);
+                    failure = e.message;
                 }
-
-                source_view.set (source.dup_uid (), view);
             });
+
+            if (failure != null) {
+                critical (failure);
+            }
+        }
+
+        private void on_reported (Load load) {
+            if (!load.busy) {
+                take.begin (load);
+            }
+        }
+
+        private async void take (Load load) {
+            load.busy = true;
+            while (!load.cancelled && !load.jobs.is_empty ()) {
+                var job = load.jobs.pop_head ();
+                switch (job.change) {
+                    case Change.ADDED:
+                        var instances = yield expand (load, job.objects);
+                        if (!load.cancelled) {
+                            apply_added (load, job.objects, instances);
+                        }
+                        break;
+                    case Change.MODIFIED:
+                        var instances = yield expand (load, job.objects);
+                        if (!load.cancelled) {
+                            apply_modified (load, job.objects, instances);
+                        }
+                        break;
+                    case Change.REMOVED:
+                        apply_removed (load, job.ids);
+                        break;
+                    case Change.COMPLETE:
+                        source_loaded (load.source);
+                        break;
+                }
+            }
+
+            load.busy = false;
+        }
+
+        private async GenericArray<GenericArray<ECal.Component>> expand (Load load, GenericArray<ICal.Component> objects) {
+            var client = load.client;
+            var first = (time_t) data_range.first_dt.to_unix ();
+            var end = range_end ();
+            var instances = new GenericArray<GenericArray<ECal.Component>> ();
+            yield in_thread (() => {
+                foreach (unowned var object in objects.data) {
+                    var found = new GenericArray<ECal.Component> ();
+                    client.expand (object, first, end, found);
+                    instances.add (found);
+                }
+            });
+
+            return instances;
         }
 
         private async void add_source_async (E.Source source) {
-            if (source_type == ECal.ClientSourceType.TASKS && !source.has_extension (E.SOURCE_EXTENSION_TASK_LIST) ||
-                source_type == ECal.ClientSourceType.EVENTS && !source.has_extension (E.SOURCE_EXTENSION_CALENDAR)) {
+            var uid = source.dup_uid ();
+            if (!is_wanted (source) || source_client.contains (uid) || connecting.contains (uid)) {
                 return;
             }
 
             debug ("Adding source '%s'", source.dup_display_name ());
-            var uid = source.dup_uid ();
-            connecting.add (uid);
+            var attempt = new Cancellable ();
+            connecting.insert (uid, attempt);
             try {
                 // A calendar on a slow or unreachable server must not hold up the panel
-                var client = (ECal.Client) yield ECal.Client.connect (source, source_type, -1, null);
-                // Unless the source was removed while connecting
-                if (connecting.remove (uid)) {
+                var client = yield store.connect_source (source, source_type, attempt);
+                // Unless the source was removed or unticked while connecting
+                if (connecting.get (uid) == attempt) {
+                    connecting.remove (uid);
                     source_client.insert (uid, client);
+                    sources.insert (uid, source);
                     load_source (source);
                 }
             } catch (Error e) {
-                connecting.remove (uid);
-                critical (e.message);
+                if (connecting.get (uid) == attempt) {
+                    connecting.remove (uid);
+                    critical (e.message);
+                }
             }
         }
 
@@ -321,69 +452,52 @@ namespace DateTime.Widgets {
 
         /* --- Signal Handlers ---// */
         private void on_parameter_changed () {
+            var shown = data_range;
             compute_ranges ();
-            load_all_sources ();
+            // The same days need no new queries
+            if (!data_range.equals (shown)) {
+                load_all_sources ();
+            }
         }
 
-        private ECal.ClientView? on_client_view_received (AsyncResult results, E.Source source, ECal.Client client) {
-            ECal.ClientView? view = null;
-            try {
-                debug ("Received client-view for source '%s'", source.dup_display_name ());
-                client.get_view.end (results, out view);
-            } catch (Error e) {
-                critical ("Error loading client-view from source '%s': %s", source.dup_display_name (), e.message);
+        private void apply_added (
+            Load load, GenericArray<ICal.Component> objects, GenericArray<GenericArray<ECal.Component>> instances
+        ) {
+            debug (@"Received $(objects.length) added component(s) for source '%s'", load.source.dup_display_name ());
+            var added_components = new Gee.ArrayList<ECal.Component> ((Gee.EqualDataFunc<ECal.Component>?) Util.calcomponent_equal_func);
+            for (int i = 0; i < objects.length; i++) {
+                unowned string uid = objects[i].get_uid ();
+                foreach (var component in instances[i].data) {
+                    debug_component (load.source, component);
+                    load.components.set (uid, component);
+                    added_components.add (component);
+                }
             }
 
-            return view;
+            components_added (load.source, added_components.read_only_view);
         }
 
-#if E_CAL_2_0
-        private void on_objects_added (E.Source source, ECal.Client client, SList<ICal.Component> objects) {
-#else
-        private void on_objects_added (E.Source source, ECal.Client client, SList<weak ICal.Component> objects) {
-#endif
-            debug (@"Received $(objects.length()) added component(s) for source '%s'", source.dup_display_name ());
-            var components = source_components.get (source);
-            var added_components = new Gee.ArrayList<ECal.Component> ((Gee.EqualDataFunc<ECal.Component>?) Util.calcomponent_equal_func);
-            objects.foreach ((comp) => {
-                unowned string uid = comp.get_uid ();
-#if E_CAL_2_0
-                client.generate_instances_for_object_sync (comp, (time_t) data_range.first_dt.to_unix (), range_end (), null, (comp, start, end) => {
-                    var component = new ECal.Component.from_icalcomponent (comp);
-#else
-                client.generate_instances_for_object_sync (comp, (time_t) data_range.first_dt.to_unix (), range_end (), (component, start, end) => {
-#endif
-                    debug_component (source, component);
-                    components.set (uid, component);
-                    added_components.add (component);
-                    return true;
-                });
-            });
-
-            components_added (source, added_components.read_only_view);
-        }
-
-#if E_CAL_2_0
-        private void on_objects_modified (E.Source source, ECal.Client client, SList<ICal.Component> objects) {
-#else
-        private void on_objects_modified (E.Source source, ECal.Client client, SList<weak ICal.Component> objects) {
-#endif
-            debug (@"Received $(objects.length()) modified component(s) for source '%s'", source.dup_display_name ());
+        private void apply_modified (
+            Load load, GenericArray<ICal.Component> objects, GenericArray<GenericArray<ECal.Component>> instances
+        ) {
+            debug (@"Received $(objects.length) modified component(s) for source '%s'", load.source.dup_display_name ());
             var updated_components = new Gee.ArrayList<ECal.Component> ((Gee.EqualDataFunc<ECal.Component>?) Util.calcomponent_equal_func);
 
-            // The stored instances are copies: generate them again from what the object is now
-            foreach (unowned ICal.Component comp in objects) {
-                unowned string uid = comp.get_uid ();
-                var id = new ECal.Component.from_icalcomponent (comp.clone ()).get_id ();
-                components_removed (source, remove_instances (source, uid, id.get_rid ()));
+            // The stored instances are copies: take what the object is now
+            for (int i = 0; i < objects.length; i++) {
+                unowned string uid = objects[i].get_uid ();
+                var id = new ECal.Component.from_icalcomponent (objects[i].clone ()).get_id ();
+                components_removed (load.source, remove_instances (load.source, uid, id.get_rid ()));
 
-                var changed = new SList<ICal.Component> ();
-                changed.append (comp.clone ());
-                on_objects_added (source, client, changed);
-                updated_components.add_all (source_components.get (source).get (uid));
+                var changed = new GenericArray<ICal.Component> ();
+                changed.add (objects[i]);
+                var changed_instances = new GenericArray<GenericArray<ECal.Component>> ();
+                changed_instances.add (instances[i]);
+                apply_added (load, changed, changed_instances);
+                updated_components.add_all (load.components.get (uid));
             }
 
-            components_updated (source, updated_components.read_only_view);
+            components_updated (load.source, updated_components.read_only_view);
         }
 
         /* Forgets one instance of an object, or all of them when rid is null */
@@ -405,21 +519,14 @@ namespace DateTime.Widgets {
             return removed;
         }
 
-#if E_CAL_2_0
-        private void on_objects_removed (E.Source source, ECal.Client client, SList<ECal.ComponentId?> cids) {
-#else
-        private void on_objects_removed (E.Source source, ECal.Client client, SList<weak ECal.ComponentId?> cids) {
-#endif
-            debug (@"Received $(cids.length()) removed component(s) for source '%s'", source.dup_display_name ());
+        private void apply_removed (Load load, GenericArray<ECal.ComponentId> cids) {
+            var source = load.source;
+            debug (@"Received $(cids.length) removed component(s) for source '%s'", source.dup_display_name ());
             var removed_components = new Gee.ArrayList<ECal.Component> ((Gee.EqualDataFunc<ECal.Component>?) Util.calcomponent_equal_func);
 
-            cids.foreach ((cid) => {
-                if (cid == null) {
-                    return;
-                }
-
+            foreach (unowned var cid in cids.data) {
                 removed_components.add_all (remove_instances (source, cid.get_uid (), cid.get_rid ()));
-            });
+            }
 
             components_removed (source, removed_components.read_only_view);
         }

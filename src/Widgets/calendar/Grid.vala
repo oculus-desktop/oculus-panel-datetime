@@ -26,6 +26,12 @@ namespace DateTime.Widgets {
  */
     public class Grid : Gtk.Grid {
         public Util.DateRange grid_range { get; private set; }
+        /* The month this grid is the page of */
+        public GLib.DateTime month { get; private set; }
+
+        // Set while the dots lag behind the models, which they do for as long as nobody can see them
+        private bool stale = true;
+        private uint sync_source = 0;
 
         /*
          * Event emitted when the day is double clicked or the ENTER key is pressed.
@@ -81,13 +87,57 @@ namespace DateTime.Widgets {
 
             events_model.source_loaded.connect (refresh_source_dots);
             tasks_model.source_loaded.connect (refresh_source_dots);
+
+            map.connect (on_map);
+        }
+
+        private void on_map () {
+            // Not from here: this can be in the middle of the layout of what holds the grid
+            if (stale && sync_source == 0) {
+                sync_source = Idle.add (sync_dots, Priority.DEFAULT);
+            }
+        }
+
+        private bool sync_dots () {
+            sync_source = 0;
+            if (!stale || !get_mapped ()) {
+                return Source.REMOVE;
+            }
+
+            stale = false;
+            foreach (var day in data.values) {
+                day.clear_component_dots ();
+            }
+
+            foreach (var model in new Widgets.CalendarModel[] { events_model, tasks_model }) {
+                model.source_components.@foreach ((source, components) => {
+                    add_component_dots (source, components.get_values ());
+                });
+            }
+
+            return Source.REMOVE;
+        }
+
+        // Whether the dots can be left for when the grid is shown
+        private bool put_off () {
+            if (!get_mapped ()) {
+                stale = true;
+            }
+
+            return stale;
         }
 
         /* Every day the component covers gets a dot, as the list of a day has it */
         private void add_component_dots (E.Source source, Gee.Collection<ECal.Component> components) {
+            if (put_off ()) {
+                return;
+            }
+
+            unowned var zone = Util.system_zone ();
             foreach (var component in components) {
+                var span = Util.calcomp_span (component, zone);
                 foreach (var day in data.values) {
-                    if (Util.calcomp_is_on_day (component, day.date)) {
+                    if (span.covers (day.first_second, day.next_second)) {
                         day.add_component_dot (source, component.get_icalcomponent ());
                     }
                 }
@@ -95,36 +145,72 @@ namespace DateTime.Widgets {
         }
 
         private void remove_component_dots (E.Source source, Gee.Collection<ECal.Component> components) {
+            if (put_off ()) {
+                return;
+            }
+
             foreach (var component in components) {
                 unowned string uid = component.get_icalcomponent ().get_uid ();
                 foreach (var day in data.values) {
-                    if (Util.calcomp_is_on_day (component, day.date)) {
-                        day.remove_component_dot (uid);
-                    }
+                    day.remove_component_dot (uid);
+                }
+            }
+
+            // Other instances of what went may still be there
+            var model = events_model.source_components.contains (source) ? events_model : tasks_model;
+            var left = model.source_components.get (source);
+            if (left != null) {
+                var uids = new Gee.HashSet<string> ();
+                foreach (var component in components) {
+                    uids.add (component.get_icalcomponent ().get_uid ());
+                }
+
+                foreach (var uid in uids) {
+                    add_component_dots (source, left.get (uid));
                 }
             }
         }
 
         /* A reload says nothing of what was removed meanwhile: drop the dots of its days that nothing backs */
         private void refresh_source_dots (Widgets.CalendarModel model, E.Source source) {
+            if (put_off ()) {
+                return;
+            }
+
+            unowned var zone = Util.system_zone ();
             var components = model.source_components.get (source).get_values ();
-            foreach (var day in data.values) {
-                if (day.date.compare (model.data_range.first_dt) < 0 || day.date.compare (model.data_range.last_dt) > 0) {
+            var on_day = new Gee.HashMap<uint, Gee.HashSet<string>> ();
+            foreach (var component in components) {
+                var span = Util.calcomp_span (component, zone);
+                foreach (var entry in data.entries) {
+                    if (span.covers (entry.value.first_second, entry.value.next_second)) {
+                        if (!on_day.has_key (entry.key)) {
+                            on_day[entry.key] = new Gee.HashSet<string> ();
+                        }
+
+                        on_day[entry.key].add (component.get_icalcomponent ().get_uid ());
+                    }
+                }
+            }
+
+            int64 first, next, unused;
+            Util.day_bounds (model.data_range.first_dt, out first, out unused);
+            Util.day_bounds (model.data_range.last_dt, out unused, out next);
+            foreach (var entry in data.entries) {
+                var day = entry.value;
+                if (day.first_second < first || day.first_second >= next) {
                     continue;
                 }
 
-                var uids = new Gee.HashSet<string> ();
+                var uids = on_day.has_key (entry.key) ? on_day[entry.key] : new Gee.HashSet<string> ();
+                day.keep_component_dots (source.uid, uids);
+                // A day that was full may have room now
                 foreach (var component in components) {
-                    if (Util.calcomp_is_on_day (component, day.date)) {
-                        uids.add (component.get_icalcomponent ().get_uid ());
+                    if (component.get_icalcomponent ().get_uid () in uids) {
+                        day.add_component_dot (source, component.get_icalcomponent ());
                     }
                 }
-
-                day.keep_component_dots (source.uid, uids);
             }
-
-            // A day that was full may have room now
-            add_component_dots (source, components);
         }
 
         private void on_day_event_add (GLib.DateTime date) {
@@ -159,6 +245,11 @@ namespace DateTime.Widgets {
                 GridDay? day = data[day_hash (date)];
                 if (day != null && day.name == "today") {
                     day.grab_focus_force ();
+                    // A grid that is not on screen yet cannot take the focus: today is chosen all the same
+                    if (selected_gridday != day) {
+                        on_day_focus_in (day);
+                    }
+
                     return;
                 }
             }
@@ -169,6 +260,8 @@ namespace DateTime.Widgets {
          * must remain the same.
          */
         public void set_range (Util.DateRange new_range, GLib.DateTime month_start) {
+            month = month_start;
+            stale = true;
             var today = new GLib.DateTime.now_local ();
 
             Gee.List<GLib.DateTime> old_dates;
@@ -239,6 +332,11 @@ namespace DateTime.Widgets {
             data.set_all (data_new);
 
             grid_range = new_range;
+
+            // A grid already on screen is not mapped again
+            if (get_mapped ()) {
+                on_map ();
+            }
         }
 
         /**
@@ -253,6 +351,7 @@ namespace DateTime.Widgets {
             }
 
             day.date = new_date;
+            Util.day_bounds (new_date, out day.first_second, out day.next_second);
 
             return day;
         }
@@ -290,10 +389,17 @@ namespace DateTime.Widgets {
             }
         }
 
-        public void update_today () {
+        /* Leaves no day chosen, as a grid just made has it */
+        public void clear_selection () {
+            if (selected_gridday != null) {
+                selected_gridday.set_selected (false);
+                selected_gridday = null;
+            }
+        }
+
+        public void update_today (GLib.DateTime today) {
             if (grid_range == null) return;
             Gee.List<GLib.DateTime> dates = grid_range.to_list ();
-            var today = new GLib.DateTime.now_local ();
 
             int i = 0;
             for (i = 0; i < dates.size; i++) {

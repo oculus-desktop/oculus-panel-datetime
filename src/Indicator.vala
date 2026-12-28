@@ -171,12 +171,14 @@ public class DateTime.Indicator : Wingpanel.Indicator {
                 return;
             }
         } else {
+            // Rows stay from one update to the next, so one that moved to the top may still have a heading
+            Granite.HeaderLabel? allday_header = null;
             if (row.is_allday) {
-                var allday_header = new Granite.HeaderLabel (_("All Day"));
+                allday_header = new Granite.HeaderLabel (_("All Day"));
                 allday_header.margin_start = allday_header.margin_end = 6;
-
-                row.set_header (allday_header);
             }
+
+            row.set_header (allday_header);
             return;
         }
     }
@@ -216,50 +218,68 @@ public class DateTime.Indicator : Wingpanel.Indicator {
         idle_update_components ();
     }
 
+    /* Rows of what is still there stay as they are */
     private bool update_components () {
-        component_listbox.remove_all ();
+        update_components_idle_source = 0;
 
-        if (calendar.selected_date == null) {
-            update_components_idle_source = 0;
-            return GLib.Source.REMOVE;
+        var shown = new Gee.HashMap<string, DateTime.ComponentRow> ();
+        for (var child = component_listbox.get_first_child (); child != null; child = child.get_next_sibling ()) {
+            var row = child as DateTime.ComponentRow;
+            if (row != null) {
+                shown[row.instance.get_icalcomponent ().get_uid ()] = row;
+            }
         }
 
         var date = calendar.selected_date;
+        var wanted = new Gee.HashSet<string> ();
+        var added = new Gee.ArrayList<DateTime.ComponentRow> ();
 
-        var events_model = Widgets.CalendarModel.get_default (ECal.ClientSourceType.EVENTS);
-        var tasks_model = Widgets.CalendarModel.get_default (ECal.ClientSourceType.TASKS);
+        if (date != null) {
+            int64 first, next;
+            Util.day_bounds (date, out first, out next);
+            unowned var zone = Util.system_zone ();
 
-        var components_on_day = new Gee.TreeMap<string, DateTime.ComponentRow> ();
+            foreach (var type in new ECal.ClientSourceType[] { ECal.ClientSourceType.EVENTS, ECal.ClientSourceType.TASKS }) {
+                Widgets.CalendarModel.get_default (type).source_components.@foreach ((source, component_map) => {
+                    foreach (var comp in component_map.get_values ()) {
+                        if (!Util.calcomp_span (comp, zone).covers (first, next)) {
+                            continue;
+                        }
 
-        events_model.source_components.@foreach ((source, component_map) => {
-            foreach (var comp in component_map.get_values ()) {
-                if (Util.calcomp_is_on_day (comp, date)) {
-                    unowned ICal.Component ical = comp.get_icalcomponent ();
-                    var component_uid = ical.get_uid ();
-                    if (!components_on_day.has_key (component_uid)) {
-                        components_on_day[component_uid] = new DateTime.ComponentRow (date, ical, source);
+                        unowned ICal.Component ical = comp.get_icalcomponent ();
+                        var uid = ical.get_uid ();
+                        if (!wanted.add (uid)) {
+                            continue;
+                        }
 
-                        component_listbox.append (components_on_day[component_uid]);
+                        var row = shown[uid];
+                        if (row == null || row.instance != comp || row.date.format ("%F") != date.format ("%F")) {
+                            added.add (new DateTime.ComponentRow (date, ical, source) {
+                                instance = comp
+                            });
+                        }
                     }
-                }
+                });
             }
-        });
+        }
 
-        tasks_model.source_components.@foreach ((source, component_map) => {
-            foreach (var comp in component_map.get_values ()) {
-                if (Util.calcomp_is_on_day (comp, date)) {
-                    unowned ICal.Component ical = comp.get_icalcomponent ();
-                    var component_uid = ical.get_uid ();
-                    if (!components_on_day.has_key (component_uid)) {
-                        components_on_day[component_uid] = new DateTime.ComponentRow (date, ical, source);
-
-                        component_listbox.append (components_on_day[component_uid]);
-                    }
-                }
+        foreach (var row in added) {
+            var uid = row.instance.get_icalcomponent ().get_uid ();
+            if (shown.has_key (uid)) {
+                component_listbox.remove (shown[uid]);
             }
-        });
+        }
 
-        update_components_idle_source = 0;
+        foreach (var entry in shown.entries) {
+            if (!wanted.contains (entry.key)) {
+                component_listbox.remove (entry.value);
+            }
+        }
+
+        foreach (var row in added) {
+            component_listbox.append (row);
+        }
+
         return GLib.Source.REMOVE;
     }
 

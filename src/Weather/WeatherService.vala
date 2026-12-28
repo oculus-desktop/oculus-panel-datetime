@@ -40,6 +40,15 @@ public class Weather.WeatherService : Object {
     private Notifier notifier;
 
     private GWeather.Location? city = null;
+    // The chosen town, and the one last found nearest, so that neither is looked up twice
+    private GWeather.Location? chosen_place = null;
+    private string? chosen_key = null;
+    private GWeather.Location? nearest_place = null;
+    private string? nearest_key = null;
+    // libgweather's places are not safe to search from two threads at once
+    private Mutex places_mutex = Mutex ();
+    private uint moves = 0;
+    private string? announced = null;
     private GClue.Simple? geoclue = null;
     private bool geoclue_starting = false;
 
@@ -53,8 +62,11 @@ public class Weather.WeatherService : Object {
     private int64 forecast_attempt = 0;
     private int64 alerts_attempt = 0;
 
-    public WeatherService (Notifier notifier) {
+    private Places places;
+
+    public WeatherService (Notifier notifier, Places? places = null) {
         this.notifier = notifier;
+        this.places = places ?? new GWeatherPlaces ();
         start.begin ();
     }
 
@@ -67,7 +79,7 @@ public class Weather.WeatherService : Object {
         update_units ();
         weather_settings.changed.connect (() => {
             update_units ();
-            changed ();
+            notify_changed ();
         });
 
         var source = SettingsSchemaSource.get_default ();
@@ -174,26 +186,29 @@ public class Weather.WeatherService : Object {
         alerts = new Gee.ArrayList<Alert> ();
         enabled = settings.get_boolean ("enabled");
 
-        var chosen = chosen_city ();
+        var current = cancellable;
+        var chosen = yield chosen_city ();
+        if (current != cancellable) {
+            return;
+        }
+
         var services_off = location_services != null && !location_services.get_boolean ("enabled");
         if (!enabled || (chosen == null && services_off)) {
             // Nowhere to ask about, so no warning can be in force for "here"
             apply_alerts (new Gee.ArrayList<Alert> ());
-            changed ();
+            notify_changed ();
             return;
         }
 
         if (chosen != null) {
             double lat, lon;
             chosen.get_coords (out lat, out lon);
-            use_position (lat, lon, chosen);
-            position_changed ();
+            yield use_position (lat, lon, chosen, current);
         } else if (geoclue != null) {
-            use_position (geoclue.location.latitude, geoclue.location.longitude, null);
-            position_changed ();
+            yield use_position (geoclue.location.latitude, geoclue.location.longitude, null, current);
         } else {
             // What was announced stays up until we know where this is
-            changed ();
+            notify_changed ();
             locate.begin ();
         }
     }
@@ -206,16 +221,51 @@ public class Weather.WeatherService : Object {
 
         forecast_attempt = 0;
         alerts_attempt = 0;
-        changed ();
+        notify_changed ();
         refresh ();
     }
 
-    private GWeather.Location? chosen_city () {
+    private Variant? stored_city () {
         Variant? stored;
         settings.get ("location", "mv", out stored);
-        var world = GWeather.Location.get_world ();
+        return stored;
+    }
 
-        return stored == null || world == null ? null : world.deserialize (stored);
+    private async GWeather.Location? chosen_city () {
+        var stored = stored_city ();
+        if (stored == null) {
+            return null;
+        }
+
+        var key = stored.print (true);
+        if (key != chosen_key) {
+            GWeather.Location? found = null;
+            yield in_thread (() => {
+                places_mutex.lock ();
+                found = places.restore (stored);
+                places_mutex.unlock ();
+            });
+            chosen_place = found;
+            chosen_key = key;
+        }
+
+        return chosen_place;
+    }
+
+    private async GWeather.Location? nearest_city (double lat, double lon) {
+        var key = "%.3f,%.3f".printf (lat, lon);
+        if (key != nearest_key) {
+            GWeather.Location? found = null;
+            yield in_thread (() => {
+                places_mutex.lock ();
+                found = places.nearest (lat, lon);
+                places_mutex.unlock ();
+            });
+            nearest_place = found;
+            nearest_key = key;
+        }
+
+        return nearest_place;
     }
 
     /**
@@ -261,7 +311,7 @@ public class Weather.WeatherService : Object {
     }
 
     private void on_moved () {
-        if (!enabled || chosen_city () != null || geoclue == null
+        if (!enabled || stored_city () != null || geoclue == null
             || (location_services != null && !location_services.get_boolean ("enabled"))) {
             return;
         }
@@ -273,18 +323,24 @@ public class Weather.WeatherService : Object {
             return;
         }
 
-        use_position (lat, lon, null);
-        position_changed ();
+        use_position.begin (lat, lon, null, cancellable);
     }
 
-    private void use_position (double lat, double lon, GWeather.Location? fixed) {
-        var world = GWeather.Location.get_world ();
-        city = fixed ?? world.find_nearest_city (lat, lon);
+    /* Unless a later move, or a change of settings, overtakes the search for the town */
+    private async void use_position (double lat, double lon, GWeather.Location? fixed, Cancellable current) {
+        var move = ++moves;
+        var found = fixed ?? yield nearest_city (lat, lon);
+        if (move != moves || current != cancellable) {
+            return;
+        }
+
+        city = found;
         latitude = lat;
         longitude = lon;
         // A town picked from Settings' US Census list has coordinates but belongs to no country here
         var country = city == null ? null : city.get_country ();
         in_nws_area = country == null ? fixed != null : country in NWS_COUNTRIES;
+        position_changed ();
     }
 
     /**
@@ -294,7 +350,7 @@ public class Weather.WeatherService : Object {
      */
     public void refresh (int64 forecast_age = 30 * TimeSpan.MINUTE) {
         if (!enabled || idle || city == null || !NetworkMonitor.get_default ().network_available) {
-            changed ();
+            notify_changed ();
             return;
         }
 
@@ -318,7 +374,53 @@ public class Weather.WeatherService : Object {
             fetch_alerts.begin ();
         }
 
-        changed ();
+        notify_changed ();
+    }
+
+    /* Says that something changed only if what is shown did */
+    private void notify_changed () {
+        var state = describe ();
+        if (state != announced) {
+            announced = state;
+            changed ();
+        }
+    }
+
+    private string describe () {
+        var text = new StringBuilder ();
+        text.append_printf (
+            "%d %d %d %d %s", (int) enabled, (int) in_nws_area, (int) has_current (), (int) units.fahrenheit, units.speed
+        );
+
+        if (report != null) {
+            var now = report.current;
+            text.append_printf (
+                "|%s|%s|%s|%s|%g %g %g %g %s|%s|%s", report.place, report.attribution, time_of (report.sunrise),
+                time_of (report.sunset), now.temperature, now.feels_like, now.humidity, now.wind, now.wind_direction,
+                now.summary, now.icon
+            );
+            foreach (var hour in report.hours) {
+                text.append_printf ("|%s %g %s", time_of (hour.time), hour.temperature, hour.icon);
+            }
+
+            foreach (var day in report.days) {
+                text.append_printf ("|%s %g %g %s %s", time_of (day.date), day.high, day.low, day.icon, day.summary);
+            }
+        }
+
+        foreach (var alert in alerts) {
+            text.append_printf (
+                "|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s", alert.id, alert.event, alert.severity, alert.headline,
+                alert.description, alert.instruction, alert.area, alert.sender, time_of (alert.ends),
+                time_of (alert.expires)
+            );
+        }
+
+        return text.str;
+    }
+
+    private static string time_of (DateTime? time) {
+        return time == null ? "" : time.format ("%FT%T%z");
     }
 
     private async void fetch_forecast () {
@@ -339,7 +441,7 @@ public class Weather.WeatherService : Object {
                 return;
             }
 
-            if (chosen_city () != null) {
+            if (chosen_place != null && stored_city () != null) {
                 result.place = city.get_city_name () ?? city.get_name ();
             }
 
@@ -351,7 +453,7 @@ public class Weather.WeatherService : Object {
         }
 
         fetching_forecast = false;
-        changed ();
+        notify_changed ();
     }
 
     private async void fetch_alerts () {
@@ -372,7 +474,7 @@ public class Weather.WeatherService : Object {
         }
 
         fetching_alerts = false;
-        changed ();
+        notify_changed ();
     }
 
     private void apply_alerts (Gee.ArrayList<Alert> received) {

@@ -29,9 +29,23 @@ public class Weather.NwsProvider : Object {
             || (point.sunset != null && now.to_local ().get_day_of_year () != point.sunset.to_local ().get_day_of_year ())) {
             var data = yield Http.get_text ("%s/points/%s".printf (base_url (), key), cancellable);
             var fresh = NwsParser.parse_point (data);
-            stations = fresh.stations == ""
-                ? new string[0]
-                : NwsParser.parse_stations (yield Http.get_text (fresh.stations, cancellable));
+            string[] found = {};
+            if (fresh.stations != "") {
+                var list = yield Http.get_text (fresh.stations, cancellable);
+                Error? failure = null;
+                yield in_thread (() => {
+                    try {
+                        found = NwsParser.parse_stations (list);
+                    } catch (Error e) {
+                        failure = e;
+                    }
+                });
+                if (failure != null) {
+                    throw failure;
+                }
+            }
+
+            stations = found;
             point = fresh;
             point_key = key;
             point_time = now;
@@ -44,12 +58,22 @@ public class Weather.NwsProvider : Object {
             attribution = _("National Weather Service")
         };
 
-        report.hours = NwsParser.parse_hourly (
-            yield Http.get_text (point.hourly + "?units=si", cancellable), now
-        );
-        report.days = NwsParser.parse_daily (
-            yield Http.get_text (point.forecast + "?units=si", cancellable)
-        );
+        var hourly = yield Http.get_text (point.hourly + "?units=si", cancellable);
+        var daily = yield Http.get_text (point.forecast + "?units=si", cancellable);
+        Error? failure = null;
+        yield in_thread (() => {
+            try {
+                report.hours = NwsParser.parse_hourly (hourly, now);
+                report.days = NwsParser.parse_daily (daily);
+            } catch (Error e) {
+                failure = e;
+            }
+        });
+        if (failure != null) {
+            throw failure;
+        }
+
+        cancellable.set_error_if_cancelled ();
 
         Conditions? observed = null;
         foreach (unowned var station in stations) {
@@ -113,6 +137,20 @@ public class Weather.NwsProvider : Object {
             "%s/alerts/active?point=%s".printf (base_url (), coordinates (latitude, longitude)), cancellable
         );
 
-        return NwsParser.parse_alerts (data);
+        var alerts = new Gee.ArrayList<Alert> ();
+        Error? failure = null;
+        yield in_thread (() => {
+            try {
+                alerts = NwsParser.parse_alerts (data);
+            } catch (Error e) {
+                failure = e;
+            }
+        });
+        if (failure != null) {
+            throw failure;
+        }
+
+        cancellable.set_error_if_cancelled ();
+        return alerts;
     }
 }

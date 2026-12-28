@@ -22,6 +22,9 @@ public class DateTime.ComponentRow : Gtk.ListBoxRow {
     public unowned ICal.Component component { get; construct; }
     public unowned E.SourceSelectable source_selectable { get; construct; }
 
+    // The instance this row was made from, which also keeps `component` alive
+    public ECal.Component? instance { get; set; }
+
     public GLib.DateTime start_time { get; private set; }
     public GLib.DateTime? end_time { get; private set; }
     public bool is_allday { get; private set; default = false; }

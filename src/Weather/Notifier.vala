@@ -11,6 +11,11 @@ public class Weather.Notifier : Object {
 
     private Application application;
     private AlertTracker tracker;
+    private bool ready = false;
+    // What was in force while this was still starting
+    private Gee.List<Alert>? waiting = null;
+    private bool waiting_allowed;
+    private Units waiting_units;
 
     construct {
         tracker = new AlertTracker (
@@ -23,10 +28,24 @@ public class Weather.Notifier : Object {
         show_action.activate.connect ((parameter) => show_requested (parameter.get_string ()));
         application.add_action (show_action);
 
-        try {
-            application.register ();
-        } catch (Error e) {
-            warning ("Weather alerts cannot be shown as notifications: %s", e.message);
+        start.begin ();
+    }
+
+    private async void start () {
+        yield tracker.load ();
+        // There is no asynchronous way to register, and it waits for the bus and for whoever has the name
+        yield in_thread (() => {
+            try {
+                application.register ();
+            } catch (Error e) {
+                warning ("Weather alerts cannot be shown as notifications: %s", e.message);
+            }
+        });
+
+        ready = true;
+        if (waiting != null) {
+            update (waiting, waiting_allowed, waiting_units);
+            waiting = null;
         }
     }
 
@@ -35,6 +54,13 @@ public class Weather.Notifier : Object {
     }
 
     public void update (Gee.List<Alert> alerts, bool allowed, Units units) {
+        if (!ready) {
+            waiting = alerts;
+            waiting_allowed = allowed;
+            waiting_units = units;
+            return;
+        }
+
         if (!application.is_registered) {
             return;
         }

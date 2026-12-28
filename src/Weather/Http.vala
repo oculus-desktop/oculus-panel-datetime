@@ -2,6 +2,21 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+namespace Weather {
+    public delegate void Work ();
+
+    /* Runs on a thread of its own, and returns to the main loop when done */
+    public async void in_thread (owned Work work) {
+        SourceFunc resume = in_thread.callback;
+        new Thread<bool> ("weather", () => {
+            work ();
+            Idle.add ((owned) resume, Priority.DEFAULT);
+            return true;
+        });
+        yield;
+    }
+}
+
 namespace Weather.Http {
     private Soup.Session? session = null;
 

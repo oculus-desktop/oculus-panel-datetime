@@ -562,6 +562,172 @@ private static void the_radar_plays_over_the_map () {
     indicator.closed ();
 }
 
+private static GenericArray<Object> labels_and_cards () {
+    var found = new GenericArray<Object> ();
+    foreach (var type in new Type[] { typeof (Gtk.Label), typeof (Gtk.Expander), typeof (Gtk.Image) }) {
+        var widgets = all (popover, type);
+        for (int i = 0; i < widgets.length; i++) {
+            found.add (widgets[i]);
+        }
+    }
+
+    return found;
+}
+
+/* A refresh that brings nothing new says nothing, and builds nothing */
+private static void nothing_new_changes_nothing () {
+    indicator.opened ();
+    settle (500);
+    var before = labels_and_cards ();
+    var changes = 0;
+    var handler = popover.service.changed.connect (() => changes++);
+    popover.service.refresh ();
+    popover.service.refresh ();
+    indicator.opened ();
+    popover.update ();
+    assert_cmpint (changes, EQ, 0);
+    var after = labels_and_cards ();
+    assert_cmpuint (after.length, EQ, before.length);
+    for (int i = 0; i < after.length; i++) {
+        assert_true (after[i] == before[i]);
+    }
+
+    // What did change is changed where it stands
+    var units = new Settings ("org.gnome.GWeather4");
+    units.set_string ("temperature-unit", "fahrenheit");
+    wait_for (() => "68°|" in text_of (popover), "fahrenheit");
+    after = labels_and_cards ();
+    assert_cmpuint (after.length, EQ, before.length);
+    for (int i = 0; i < after.length; i++) {
+        assert_true (after[i] == before[i]);
+    }
+
+    units.set_string ("temperature-unit", "centigrade");
+    popover.service.disconnect (handler);
+}
+
+private static void a_dropped_popover_is_freed () {
+    var freed = false;
+    var other = new Weather.PopoverWidget (popover.service, popover.notifier);
+    other.update ();
+    other.weak_ref (() => freed = true);
+    other = null;
+    assert_true (freed);
+}
+
+private static void a_dropped_radar_is_freed () {
+    var freed = false;
+    var radar = new Weather.RadarView (true);
+    radar.weak_ref (() => freed = true);
+    radar = null;
+    assert_true (freed);
+}
+
+private static void textures_in (Gsk.RenderNode node, GenericArray<Gdk.Texture> into) {
+    if (node.get_node_type () == Gsk.RenderNodeType.TEXTURE_NODE) {
+        into.add (((Gsk.TextureNode) node).get_texture ());
+    } else if (node.get_node_type () == Gsk.RenderNodeType.CONTAINER_NODE) {
+        var container = (Gsk.ContainerNode) node;
+        for (uint i = 0; i < container.get_n_children (); i++) {
+            textures_in (container.get_child (i), into);
+        }
+    } else if (node.get_node_type () == Gsk.RenderNodeType.TRANSFORM_NODE) {
+        textures_in (((Gsk.TransformNode) node).get_child (), into);
+    } else if (node.get_node_type () == Gsk.RenderNodeType.OPACITY_NODE) {
+        textures_in (((Gsk.OpacityNode) node).get_child (), into);
+    } else if (node.get_node_type () == Gsk.RenderNodeType.CLIP_NODE) {
+        textures_in (((Gsk.ClipNode) node).get_child (), into);
+    } else if (node.get_node_type () == Gsk.RenderNodeType.ROUNDED_CLIP_NODE) {
+        textures_in (((Gsk.RoundedClipNode) node).get_child (), into);
+    }
+}
+
+private static GenericArray<Gdk.Texture> drawn (Gtk.Widget widget) {
+    var paintable = new Gtk.WidgetPaintable (widget);
+    var snapshot = new Gtk.Snapshot ();
+    paintable.snapshot (snapshot, widget.get_width (), widget.get_height ());
+    var found = new GenericArray<Gdk.Texture> ();
+    var node = snapshot.free_to_node ();
+    if (node != null) {
+        textures_in (node, found);
+    }
+
+    return found;
+}
+
+private static Weather.RadarView show_radar (double latitude, double longitude) {
+    var radar = new Weather.RadarView (true);
+    unowned var other = radar_window;
+    other.child = radar;
+    radar.set_position (latitude, longitude);
+    other.present ();
+    return radar;
+}
+
+/* Pictures are turned into textures once, not on every frame, and the clock's settings are opened once */
+private static void the_radar_uploads_once () {
+    var made = Weather.RadarView.clock_settings_made;
+    var radar = show_radar (36.15, -95.99);
+    wait_for (() => text_of (radar).contains (":"), "the pictures");
+    var area = all (radar, typeof (Gtk.DrawingArea))[0];
+    settle ();
+    var first = drawn (area);
+    assert_cmpuint (first.length, CompareOperator.GT, 1);
+    var label = text_of (radar);
+    wait_for (() => text_of (radar) != label, "another frame");
+    wait_for (() => text_of (radar) == label, "the same frame again");
+    settle ();
+    var again = drawn (area);
+    assert_cmpuint (again.length, EQ, first.length);
+    for (int i = 0; i < again.length; i++) {
+        assert_true (again[i] == first[i]);
+    }
+
+    assert_cmpuint (Weather.RadarView.clock_settings_made - made, CompareOperator.LE, 1);
+}
+
+private static void the_map_is_darkened_off_the_main_loop () {
+    var before = Weather.RadarView.darkened_on_main;
+    var gtk = Gtk.Settings.get_default ();
+    gtk.gtk_interface_color_scheme = Gtk.InterfaceColorScheme.DARK;
+    var radar = show_radar (36.15, -95.99);
+    var area = all (radar, typeof (Gtk.DrawingArea))[0];
+    wait_for (() => text_of (radar).contains (":"), "the pictures");
+    // Long enough for the map to be drawn, not only the card behind it
+    settle (600);
+    wait_for (() => pixel (area) < 90, "the dark map");
+    gtk.gtk_interface_color_scheme = Gtk.InterfaceColorScheme.LIGHT;
+    assert_cmpuint (Weather.RadarView.darkened_on_main, EQ, before);
+}
+
+/* A kept tile on a slow disk does not hold up the panel */
+private static void a_slow_tile_does_not_stall () {
+    var radar = show_radar (33.45, -112.07);
+    wait_for (() => text_of (radar).contains (":"), "the pictures");
+    var folder = home + "/cache/com.oculusdesktop.weather/tiles";
+    // The tile of the place itself, at the zoom the radar starts at
+    var path = folder + "/7-24-51.jpg";
+    assert_true (FileUtils.test (path, FileTest.EXISTS));
+    radar_window.child = null;
+    FileUtils.unlink (path);
+    assert_cmpint (Posix.mkfifo (path, 0600), EQ, 0);
+
+    var writer = new Thread<bool> ("tile", () => {
+        Thread.usleep (300000);
+        var data = picture (256, 256, 0xffffffffu);
+        var stream = FileStream.open (path, "w");
+        stream.write (data);
+        return true;
+    });
+    var stall = new Test.Stall ();
+    var slow = show_radar (33.45, -112.07);
+    var ms = stall.finish (600);
+    writer.join ();
+    assert_true (ms < Test.Stall.LIMIT_MS);
+    wait_for (() => text_of (slow).contains (":"), "the pictures again");
+    FileUtils.unlink (path);
+}
+
 private static void the_radar_loads_right_after_boot () {
     var now = 30 * TimeSpan.SECOND;
     assert_true (Weather.RadarView.is_due (now, 0, 0));
@@ -772,7 +938,7 @@ public static int main (string[] args) {
     Environment.set_variable ("OCULUS_WEATHER_RADAR_URL", base_url, true);
     Environment.set_variable ("OCULUS_WEATHER_MAP_URL", base_url, true);
 
-    Test.init (ref args);
+    GLib.Test.init (ref args);
     Log.set_always_fatal (LogLevelFlags.LEVEL_ERROR | LogLevelFlags.LEVEL_CRITICAL);
 
     try {
@@ -803,26 +969,32 @@ public static int main (string[] args) {
     window.present ();
     settle (500);
 
-    Test.add_func ("/weather-ui/service/failing", a_failing_service_shows_nothing);
-    Test.add_func ("/weather-ui/service/report", the_panel_shows_the_weather_and_warnings);
+    GLib.Test.add_func ("/weather-ui/service/failing", a_failing_service_shows_nothing);
+    GLib.Test.add_func ("/weather-ui/service/report", the_panel_shows_the_weather_and_warnings);
     var popovers = new TestSuite ("popover-with-report");
     popovers.add (new TestCase ("report", report_up, (fixture) => the_popover_lays_out_the_report (), report_down));
     popovers.add (new TestCase (
         "notification", report_up, (fixture) => a_notification_opens_its_alert (), report_down
     ));
     popovers.add (new TestCase ("radar", report_up, (fixture) => the_radar_plays_over_the_map (), report_down));
+    popovers.add (new TestCase ("unchanged", report_up, (fixture) => nothing_new_changes_nothing (), report_down));
+    popovers.add (new TestCase ("freed", report_up, (fixture) => a_dropped_popover_is_freed (), report_down));
     TestSuite.get_root ().add_suite ((owned) popovers);
-    Test.add_func ("/weather-ui/radar/just-booted", the_radar_loads_right_after_boot);
+    GLib.Test.add_func ("/weather-ui/radar/just-booted", the_radar_loads_right_after_boot);
     var radars = new TestSuite ("radar-alone");
     radars.add (new TestCase ("failing", radar_up, (fixture) => a_failed_radar_says_so (), radar_down));
+    radars.add (new TestCase ("textures", radar_up, (fixture) => the_radar_uploads_once (), radar_down));
+    radars.add (new TestCase ("darken", radar_up, (fixture) => the_map_is_darkened_off_the_main_loop (), radar_down));
+    radars.add (new TestCase ("slow-tile", radar_up, (fixture) => a_slow_tile_does_not_stall (), radar_down));
+    radars.add (new TestCase ("freed", radar_up, (fixture) => a_dropped_radar_is_freed (), radar_down));
     TestSuite.get_root ().add_suite ((owned) radars);
-    Test.add_func ("/weather-ui/radar/window", the_radar_window_takes_a_position);
+    GLib.Test.add_func ("/weather-ui/radar/window", the_radar_window_takes_a_position);
     var session = new TestSuite ("session");
     session.add (new TestCase ("resume", report_up, (fixture) => waking_up_checks_for_warnings (), report_down));
     session.add (new TestCase ("abroad", report_up, (fixture) => abroad_the_radar_is_a_web_page (), report_down));
     session.add (new TestCase ("off", report_up, (fixture) => turned_off_it_asks_nothing (), report_down));
     TestSuite.get_root ().add_suite ((owned) session);
-    var result = Test.run ();
+    var result = GLib.Test.run ();
 
     server.disconnect ();
     return result;

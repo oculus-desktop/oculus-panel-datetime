@@ -15,15 +15,14 @@ public class Weather.AlertTracker : Object {
     }
 
     public string? path { get; construct; }
+    // Whether what was last announced is still on its way to the disk
+    public bool saving { get; private set; default = false; }
+    private bool changed_since = false;
 
     private Gee.HashMap<string, Entry> entries = new Gee.HashMap<string, Entry> ();
 
     public AlertTracker (string? path) {
         Object (path: path);
-    }
-
-    construct {
-        load ();
     }
 
     /**
@@ -74,7 +73,7 @@ public class Weather.AlertTracker : Object {
         }
 
         withdraw = gone;
-        save ();
+        save.begin ();
     }
 
     public string key_for (Alert alert) {
@@ -94,43 +93,70 @@ public class Weather.AlertTracker : Object {
         return alert.id;
     }
 
-    private void load () {
+    /* Reads what was announced before. To be done before the first update. */
+    public async void load () {
         if (path == null) {
             return;
         }
 
         var file = new KeyFile ();
         try {
-            file.load_from_file (path, KeyFileFlags.NONE);
+            uint8[] contents;
+            yield File.new_for_path (path).load_contents_async (null, out contents, null);
+            file.load_from_data ((string) contents, contents.length, KeyFileFlags.NONE);
             foreach (unowned var group in file.get_groups ()) {
                 entries[group] = new Entry () {
                     rank = file.get_integer (group, "rank"),
                     ids = file.get_string_list (group, "ids")
                 };
             }
-        } catch (FileError.NOENT e) {
+        } catch (IOError.NOT_FOUND e) {
             // Nothing announced yet
         } catch (Error e) {
             warning ("Could not read %s: %s", path, e.message);
         }
     }
 
-    private void save () {
+    // One write at a time: what changes during one is written by the next
+    private async void save () {
         if (path == null) {
             return;
         }
 
-        var file = new KeyFile ();
-        foreach (var item in entries.entries) {
-            file.set_integer (item.key, "rank", item.value.rank);
-            file.set_string_list (item.key, "ids", item.value.ids);
+        if (saving) {
+            changed_since = true;
+            return;
         }
 
-        try {
-            DirUtils.create_with_parents (Path.get_dirname (path), 0700);
-            file.save_to_file (path);
-        } catch (Error e) {
-            warning ("Could not write %s: %s", path, e.message);
-        }
+        saving = true;
+        do {
+            changed_since = false;
+            var file = new KeyFile ();
+            foreach (var item in entries.entries) {
+                file.set_integer (item.key, "rank", item.value.rank);
+                file.set_string_list (item.key, "ids", item.value.ids);
+            }
+
+            try {
+                var target = File.new_for_path (path);
+                var folder = target.get_parent ().get_path ();
+                SourceFunc resume = save.callback;
+                new Thread<bool> ("alerts", () => {
+                    DirUtils.create_with_parents (folder, 0700);
+                    Idle.add ((owned) resume, Priority.DEFAULT);
+                    return true;
+                });
+                yield;
+                // Nothing to remember is still written, as a blank line: GIO takes no empty buffer
+                var data = file.to_data ();
+                yield target.replace_contents_bytes_async (
+                    new Bytes ((data == "" ? "\n" : data).data), null, false, FileCreateFlags.NONE, null, null
+                );
+            } catch (Error e) {
+                warning ("Could not write %s: %s", path, e.message);
+            }
+        } while (changed_since);
+
+        saving = false;
     }
 }

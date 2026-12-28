@@ -123,15 +123,37 @@ private void test_escalation_and_references () {
     assert_cmpint (announced, CompareOperator.EQ, 1);
 }
 
+/* A tracker that has read what an earlier one left */
+private Weather.AlertTracker reading (string path) {
+    var tracker = new Weather.AlertTracker (path);
+    var done = false;
+    tracker.load.begin ((obj, result) => done = true);
+    while (!done) {
+        MainContext.default ().iteration (true);
+    }
+
+    return tracker;
+}
+
+private void written (Weather.AlertTracker tracker) {
+    while (tracker.saving) {
+        MainContext.default ().iteration (true);
+    }
+}
+
 private void test_persisted () {
     unowned var path = state_path;
     int announced, withdrawn;
     var warning = alert ("a", "Tornado Warning", "Extreme", "Immediate", "/O.NEW.KOUN.TO.W.0002.x-y/");
 
-    run (new Weather.AlertTracker (path), { warning }, out announced, out withdrawn);
+    var first = reading (path);
+    run (first, { warning }, out announced, out withdrawn);
     assert_cmpint (announced, CompareOperator.EQ, 1);
-    run (new Weather.AlertTracker (path), { warning }, out announced, out withdrawn);
+    written (first);
+    var second = reading (path);
+    run (second, { warning }, out announced, out withdrawn);
     assert_cmpint (announced, CompareOperator.EQ, 0);
+    written (second);
 }
 
 private void test_units () {

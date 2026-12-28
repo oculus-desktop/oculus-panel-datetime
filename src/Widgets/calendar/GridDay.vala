@@ -29,6 +29,10 @@ public class DateTime.Widgets.GridDay : Granite.Bin {
 
     public GLib.DateTime date { get; construct set; }
 
+    // The seconds the day covers
+    public int64 first_second;
+    public int64 next_second;
+
     private static Gtk.CssProvider provider;
 
     private Gee.HashMap<string, Gtk.Widget> component_dots;
@@ -128,6 +132,15 @@ public class DateTime.Widgets.GridDay : Granite.Bin {
             component_dots.unset (component_uid);
             dot_sources.unset (component_uid);
         }
+    }
+
+    public void clear_component_dots () {
+        foreach (var dot in component_dots.values) {
+            event_box.remove (dot);
+        }
+
+        component_dots.clear ();
+        dot_sources.clear ();
     }
 
     /* Drops the dots of a source's components that are not among those on this day */
