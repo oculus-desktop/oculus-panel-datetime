@@ -87,6 +87,21 @@ public class DateTime.Widgets.CalendarView : Gtk.Grid {
         left_button.clicked.connect (turn_back);
         right_button.clicked.connect (turn_forward);
         center_button.clicked.connect (show_today);
+        map.connect (focus_chosen_today);
+    }
+
+    /* The keyboard starts on today. The popover is told it is opening before it is shown, when nothing takes focus */
+    private void focus_chosen_today () {
+        var today = Util.strip_time (new GLib.DateTime.now_local ());
+        // By the date: stripping the time of day leaves the fraction of the second
+        if (selected_date == null || selected_date.format ("%F") != today.format ("%F")) {
+            return;
+        }
+
+        var grid = grid_of (Util.get_start_of_month (today));
+        if (grid != null) {
+            grid.set_focus_to_today ();
+        }
     }
 
     private void turn_back () {
@@ -294,5 +309,10 @@ public class DateTime.Widgets.CalendarView : Gtk.Grid {
 
         selected_date = today;
         selection_changed (today);
+
+        // Already on screen, so no map is coming
+        if (get_mapped ()) {
+            focus_chosen_today ();
+        }
     }
 }

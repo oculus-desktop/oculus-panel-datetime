@@ -789,6 +789,40 @@ private static void today_is_chosen_from_far_away (bool shown) {
     view.disconnect (handler);
 }
 
+/* Opened as the panel does it, telling the indicator before the popover is shown: the keyboard starts on today */
+private static void today_has_the_focus_on_opening () {
+    var box = (Gtk.Box) popover.get_parent ();
+    indicator.closed ();
+    popover_open = false;
+    box.remove (popover);
+    var bubble = new Gtk.Popover () {
+        child = popover
+    };
+    bubble.set_parent (panel);
+
+    for (int open = 1; open <= 3; open++) {
+        indicator.opened ();
+        bubble.popup ();
+        settle (700);
+        var focus = window.get_focus () as DateTime.Widgets.GridDay;
+        assert_nonnull (focus);
+        assert_cmpstr (focus.date.format ("%F"), CompareOperator.EQ, today.format ("%F"));
+        assert_true ((focus.get_state_flags () & Gtk.StateFlags.SELECTED) != 0);
+        // Another day is left focused for the next opening
+        if (open == 2) {
+            choose_day (today.add_days (today.get_day_of_month () > 14 ? -7 : 7));
+        }
+
+        bubble.popdown ();
+        indicator.closed ();
+        settle ();
+    }
+
+    bubble.child = null;
+    bubble.unparent ();
+    box.append (popover);
+}
+
 private static void days_are_counted () {
     var first = new GLib.DateTime.local (2026, 2, 27, 0, 0, 0);
     var range = new Util.DateRange (first, first.add_days (2));
@@ -1030,6 +1064,7 @@ public static int main (string[] args) {
                                 calendar_down));
     calendar.add (new TestCase ("far-today-hidden", calendar_up, (fixture) => today_is_chosen_from_far_away (false),
                                 calendar_down));
+    calendar.add (new TestCase ("focus", calendar_up, (fixture) => today_has_the_focus_on_opening (), calendar_down));
     calendar.add (new TestCase ("apps", calendar_up, (fixture) => rows_and_days_open_the_apps (), calendar_down));
     calendar.add (new TestCase ("months", calendar_up, (fixture) => months_can_be_turned (), calendar_down));
     calendar.add (new TestCase ("grid", calendar_up, (fixture) => {
