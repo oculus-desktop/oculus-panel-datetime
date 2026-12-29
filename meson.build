@@ -23,7 +23,7 @@ gresource = gnome.compile_resources(
     source_dir: 'data'
 )
 
-wingpanel_dep = dependency('wingpanel-9')
+wingpanel_dep = dependency('orbylispanel')
 wingpanel_indicatorsdir = wingpanel_dep.get_variable('indicatorsdir', pkgconfig_define: ['libdir', libdir])
 
 libecal_dep = dependency('libecal-2.0', required: false)
@@ -63,7 +63,7 @@ datetime_sources = files(
 datetime_deps = [
     dependency('glib-2.0'),
     dependency('gobject-2.0'),
-    dependency('granite-7', version: '>=7.7.0'),
+    dependency('granite-9', version: '>=9.0.0'),
     dependency('gtk4'),
     libecal_dep,
     dependency('libedataserver-1.2'),
@@ -111,7 +111,7 @@ weather_deps = [
     dependency('glib-2.0'),
     dependency('gobject-2.0'),
     dependency('gio-2.0'),
-    dependency('granite-7', version: '>=7.7.0'),
+    dependency('granite-9', version: '>=9.0.0'),
     dependency('gtk4'),
     dependency('gweather4'),
     dependency('libgeoclue-2.0'),
@@ -143,7 +143,7 @@ radar_app = executable(
         dependency('glib-2.0'),
         dependency('gobject-2.0'),
         dependency('gio-2.0'),
-        dependency('granite-7', version: '>=7.7.0'),
+        dependency('granite-9', version: '>=9.0.0'),
         dependency('gtk4'),
         dependency('libsoup-3.0'),
         gee_dep,

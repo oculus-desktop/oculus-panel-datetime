@@ -72,7 +72,7 @@ public class DateTime.Indicator : Wingpanel.Indicator {
                 justify = Gtk.Justification.CENTER
             };
             placeholder_label.add_css_class (Granite.CssClass.DIM);
-            placeholder_label.add_css_class (Granite.STYLE_CLASS_H3_LABEL);
+            placeholder_label.add_css_class ("title-3");
 
             component_listbox = new Gtk.ListBox () {
                 selection_mode = Gtk.SelectionMode.NONE

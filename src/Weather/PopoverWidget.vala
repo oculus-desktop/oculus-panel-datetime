@@ -46,7 +46,7 @@ private class Weather.AlertCard : Gtk.Box {
             max_width_chars = 30,
             xalign = 0
         };
-        title.add_css_class (Granite.STYLE_CLASS_H4_LABEL);
+        title.add_css_class ("title-4");
 
         icon = new Gtk.Image () {
             pixel_size = 24,
@@ -420,7 +420,7 @@ public class Weather.PopoverWidget : Gtk.Box {
         };
 
         temperature_label = new Gtk.Label (null);
-        temperature_label.add_css_class (Granite.STYLE_CLASS_H1_LABEL);
+        temperature_label.add_css_class ("title-1");
 
         place_label = new Gtk.Label (null) {
             xalign = 0,
@@ -429,7 +429,7 @@ public class Weather.PopoverWidget : Gtk.Box {
             valign = Gtk.Align.END,
             hexpand = true
         };
-        place_label.add_css_class (Granite.STYLE_CLASS_H3_LABEL);
+        place_label.add_css_class ("title-3");
 
         summary_label = dim_label ("");
         summary_label.max_width_chars = 22;

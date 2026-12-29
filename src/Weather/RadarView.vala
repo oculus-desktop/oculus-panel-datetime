@@ -126,7 +126,7 @@ public class Weather.RadarView : Gtk.Box {
             xalign = 0
         };
 
-        play_button.add_css_class (Granite.STYLE_CLASS_FLAT);
+        play_button.add_css_class ("flat");
 
         var zoom_box = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 0);
         zoom_box.add_css_class ("linked");
@@ -142,7 +142,7 @@ public class Weather.RadarView : Gtk.Box {
             var expand_button = new Gtk.Button.from_icon_name ("view-fullscreen-symbolic") {
                 tooltip_text = _("Open in a window")
             };
-            expand_button.add_css_class (Granite.STYLE_CLASS_FLAT);
+            expand_button.add_css_class ("flat");
             expand_button.clicked.connect (on_expand);
             controls.append (expand_button);
         }

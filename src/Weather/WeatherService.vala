@@ -149,10 +149,13 @@ public class Weather.WeatherService : Object {
         }
     }
 
+    // A subscription doesn't keep its connection open, so hold it
+    private DBusConnection? system_bus;
+
     private async void watch_resume () {
         try {
-            var connection = yield Bus.get (BusType.SYSTEM);
-            connection.signal_subscribe (
+            system_bus = yield Bus.get (BusType.SYSTEM);
+            system_bus.signal_subscribe (
                 "org.freedesktop.login1", "org.freedesktop.login1.Manager", "PrepareForSleep",
                 "/org/freedesktop/login1", null, DBusSignalFlags.NONE,
                 (c, sender, path, iface, name, parameters) => {

@@ -45,7 +45,7 @@ public class Weather.RadarApplication : Gtk.Application {
                 default_height = 680,
                 titlebar = new Gtk.HeaderBar ()
             };
-            window.titlebar.add_css_class (Granite.STYLE_CLASS_FLAT);
+            window.titlebar.add_css_class ("flat");
         }
 
         var place = args.length > 3 ? args[3] : "";

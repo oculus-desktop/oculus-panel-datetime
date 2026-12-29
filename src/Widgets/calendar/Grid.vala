@@ -57,7 +57,7 @@ namespace DateTime.Widgets {
             header_labels = new Gtk.Label[7];
             for (int c = 0; c < 7; c++) {
                 header_labels[c] = new Gtk.Label (null);
-                header_labels[c].add_css_class (Granite.STYLE_CLASS_H4_LABEL);
+                header_labels[c].add_css_class ("title-4");
 
                 attach (header_labels[c], c + 2, 0);
             }
@@ -374,7 +374,7 @@ namespace DateTime.Widgets {
                     margin_bottom = 6,
                     width_chars = 2
                 };
-                week_label.add_css_class (Granite.STYLE_CLASS_H4_LABEL);
+                week_label.add_css_class ("title-4");
 
                 week_labels[c] = new Gtk.Revealer () {
                     transition_type = Gtk.RevealerTransitionType.SLIDE_LEFT,
